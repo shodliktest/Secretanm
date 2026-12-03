@@ -33,6 +33,9 @@ COLORS = {
     "white": (238, 240, 232),
     "yellow": (250, 220, 92),
     "blue": (140, 204, 250),
+    "cyan": (120, 230, 240),
+    "green": (150, 235, 160),
+    "red": (255, 128, 120),
 }
 ERASE_T = 1.0          # latta bilan o'chirish (s)
 UNDERLINE_T = 0.55     # kalit so'z tagiga chizish (s)
