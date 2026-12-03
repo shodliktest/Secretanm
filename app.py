@@ -68,19 +68,24 @@ if uploaded is not None:
                 logs.append(msg)
                 log_box.info("\n\n".join(logs))
 
-            with st.spinner("Video tayyorlanmoqda, biroz kuting..."):
-                final_mp4, json_path, spec = process_audio(
-                    audio_path=audio_path,
-                    work_dir=tmp_dir / "work",
-                    out_mp4=out_mp4,
-                    sfx_volume=sfx_percent / 100.0,
-                    crf=crf,
-                    add_outro=add_outro,
-                    groq_api_keys=all_keys,
-                    use_groq_llm=use_groq_llm,
-                    progress_cb=on_progress,
-                    language=language,
-                )
+            try:
+                with st.spinner("Video tayyorlanmoqda, biroz kuting..."):
+                    final_mp4, json_path, spec = process_audio(
+                        audio_path=audio_path,
+                        work_dir=tmp_dir / "work",
+                        out_mp4=out_mp4,
+                        sfx_volume=sfx_percent / 100.0,
+                        crf=crf,
+                        add_outro=add_outro,
+                        groq_api_keys=all_keys,
+                        use_groq_llm=use_groq_llm,
+                        progress_cb=on_progress,
+                        language=language,
+                    )
+            except RuntimeError as exc:
+                # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
+                st.error(str(exc))
+                st.stop()
 
             video_bytes = final_mp4.read_bytes()
             st.success(f"Video tayyor! ({len(spec['scenes'])} sahna, {spec['duration']} s)")
