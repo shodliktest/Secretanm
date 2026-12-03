@@ -67,7 +67,34 @@ def pick_icon(text: str, idx: int) -> str:
     return fallback[idx % len(fallback)]
 
 
+# O'zbek kirill -> lotin (render shriftida kirill/arab harflari yo'q, shuning uchun lotinga o'giramiz)
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j", "з": "z",
+    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+    "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ҳ": "h", "ц": "ts", "ч": "ch", "ш": "sh",
+    "щ": "sh", "ъ": "", "ь": "", "э": "e", "ю": "yu", "я": "ya", "ў": "o'", "қ": "q", "ғ": "g'",
+}
+_APOSTROPHES = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'", "`": "'", "´": "'"})
+_ALLOWED_RE = re.compile(r"[^A-Za-z0-9 .,!?;:'\"()\-%/&+^~]")
+
+
+def _transliterate_cyr(s: str) -> str:
+    out = []
+    for ch in s:
+        low = ch.lower()
+        if low in _CYR_TO_LAT:
+            rep = _CYR_TO_LAT[low]
+            out.append(rep.upper() if ch.isupper() and len(rep) == 1 else (rep[:1].upper() + rep[1:] if ch.isupper() else rep))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def clean_words(s: str) -> str:
+    """Matnni render uchun tayyorlaydi: kirillni lotinga o'giradi, apostrof belgilarini
+    oddiy ' ga aylantiradi va shriftda bo'lmagan (arab va boshqa) belgilarni olib tashlaydi."""
+    s = _transliterate_cyr(str(s)).translate(_APOSTROPHES)
+    s = _ALLOWED_RE.sub(" ", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
