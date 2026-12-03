@@ -198,6 +198,11 @@ def build_scenes_json(grouped, topic: str, total_dur: float):
     }
 
 
+# Groq chat modellari, ustuvorlik tartibida. llama-3.3-70b-versatile 2026-08-16 da o'chirilgan (404).
+# Model topilmasa (404), keyingisi sinaladi.
+GROQ_LLM_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+
+
 def enhance_scenes_with_groq(base_spec: dict, api_key: str) -> dict:
     """Groq LLM orqali doskadagi sarlavha, kalit so'z va ikonkalar dizaynini boyitadi."""
     import requests
@@ -213,21 +218,28 @@ def enhance_scenes_with_groq(base_spec: dict, api_key: str) -> dict:
         "line1 va line2 har biri 20 belgidan oshmasin (qisqa misol yoki formula); "
         f"icon faqat quyidagilardan biri bo'lsin: {', '.join(sorted(VALID_ICONS))}."
     )
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": "llama-3.3-70b-versatile",
-            "response_format": {"type": "json_object"},
-            "temperature": 0.3,
-            "messages": [
-                {"role": "system", "content": sys_msg},
-                {"role": "user", "content": json.dumps(prompts, ensure_ascii=False)},
-            ],
-        },
-        timeout=60,
-    )
-    resp.raise_for_status()
+    resp = None
+    for model in GROQ_LLM_MODELS:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "response_format": {"type": "json_object"},
+                "temperature": 0.3,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": json.dumps(prompts, ensure_ascii=False)},
+                ],
+            },
+            timeout=60,
+        )
+        if resp.status_code == 404:  # model o'chirilgan — keyingisini sinaymiz
+            continue
+        resp.raise_for_status()
+        break
+    else:
+        resp.raise_for_status()  # barcha modellar 404 bo'lsa, xatoni ko'taramiz
     content = resp.json()["choices"][0]["message"]["content"]
     ai_items = {item["idx"]: item for item in json.loads(content).get("scenes", []) if "idx" in item}
 
