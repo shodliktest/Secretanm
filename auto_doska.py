@@ -140,43 +140,152 @@ def group_raw_segments(raw, total_dur: float):
 SUPPORTED_LANGS = {"uz": "O'zbek", "en": "English"}
 
 
-def transcribe_groq(audio_path: str, api_key: str, language: str = "uz"):
+def transcribe_groq_raw(audio_path: str, api_key: str, language: str = "uz"):
+    """Groq Whisper: (segments, words) qaytaradi. Segment va so'z vaqt belgilari — ikkalasi ham."""
     import requests
-    total_dur = round(get_duration(audio_path), 2)
     with open(audio_path, "rb") as f:
         resp = requests.post(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {api_key}"},
-            data={
-                "model": "whisper-large-v3-turbo",
-                "language": language,  # qat'iy til: avto-aniqlash o'rniga
-                "response_format": "verbose_json",
-                "timestamp_granularities[]": "segment",
-            },
+            data=[
+                ("model", "whisper-large-v3-turbo"),
+                ("language", language),  # qat'iy til: avto-aniqlash o'rniga
+                ("response_format", "verbose_json"),
+                ("timestamp_granularities[]", "segment"),
+                ("timestamp_granularities[]", "word"),
+            ],
             files={"file": (Path(audio_path).name, f)},
-            timeout=120,
+            timeout=180,
         )
     resp.raise_for_status()
     data = resp.json()
-    raw = [
+    segments = [
         (float(s["start"]), float(s["end"]), clean_words(s["text"]))
         for s in data.get("segments", [])
         if clean_words(s.get("text", ""))
     ]
-    return group_raw_segments(raw, total_dur)
+    words = [
+        (float(w["start"]), float(w["end"]), str(w.get("word", "")))
+        for w in data.get("words", [])
+        if clean_words(str(w.get("word", "")))
+    ]
+    return segments, words
 
 
-def transcribe_and_group(audio_path: str, model_size: str = "base", language: str = "uz"):
+def transcribe_local_raw(audio_path: str, model_size: str = "base", language: str = "uz"):
+    """Lokal faster-whisper: (segments, words) qaytaradi."""
     from faster_whisper import WhisperModel
     try:
         model = WhisperModel(model_size, device="cpu", compute_type="int8", local_files_only=True)
     except Exception:
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-    segments, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True, language=language)
-    raw = [(float(s.start), float(s.end), clean_words(s.text)) for s in segments if clean_words(s.text)]
+    seg_iter, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True, language=language, word_timestamps=True)
+    segments, words = [], []
+    for seg in seg_iter:
+        if clean_words(seg.text):
+            segments.append((float(seg.start), float(seg.end), clean_words(seg.text)))
+        for w in (getattr(seg, "words", None) or []):
+            if clean_words(w.word):
+                words.append((float(w.start), float(w.end), w.word))
+    return segments, words
+
+
+def transcribe_groq(audio_path: str, api_key: str, language: str = "uz"):
     total_dur = round(get_duration(audio_path), 2)
-    return group_raw_segments(raw, total_dur)
+    segments, _ = transcribe_groq_raw(audio_path, api_key, language=language)
+    return group_raw_segments(segments, total_dur)
+
+
+def transcribe_and_group(audio_path: str, model_size: str = "base", language: str = "uz"):
+    total_dur = round(get_duration(audio_path), 2)
+    segments, _ = transcribe_local_raw(audio_path, model_size=model_size, language=language)
+    return group_raw_segments(segments, total_dur)
+
+
+# ---------- Audio + matn rejimi ----------
+
+def split_script_sentences(text: str, max_words: int = 22):
+    """Foydalanuvchi matnini gaplarga bo'ladi. Juda uzun gaplar vergul bo'yicha bo'linadi."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return []
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text) if p.strip()]
+    out = []
+    for p in parts:
+        words = p.split()
+        if len(words) <= max_words:
+            out.append(p)
+            continue
+        chunk = []
+        for w in words:
+            chunk.append(w)
+            if (len(chunk) >= max_words * 0.6 and w.endswith((",", ";", ":"))) or len(chunk) >= max_words:
+                out.append(" ".join(chunk))
+                chunk = []
+        if chunk:
+            out.append(" ".join(chunk))
+    return out
+
+
+def _norm_tok(w: str) -> str:
+    """Solishtirish uchun token: kichik harf, faqat lotin harf va raqamlar."""
+    return re.sub(r"[^a-z0-9]", "", clean_words(w).lower())
+
+
+def align_script(sentences, words, segments, total_dur: float):
+    """Foydalanuvchi gaplariga audiodagi vaqtlarni moslaydi.
+
+    Har bir gapning tugash vaqti Whisper so'zlari bilan difflib orqali solishtirilib olinadi.
+    Mos kelmagan so'zlarda vaqt chiziqli interpolyatsiya bilan hisoblanadi.
+    Matn o'zgarmaydi — ekranda faqat foydalanuvchi yozgan so'zlar chiqadi.
+    """
+    from difflib import SequenceMatcher
+
+    flat, bounds, texts = [], [], []
+    for s in sentences:
+        toks = [t for t in (_norm_tok(w) for w in s.split()) if t]
+        if not toks:
+            continue
+        flat.extend(toks)
+        bounds.append(len(flat))
+        texts.append(clean_words(s))
+    if not flat:
+        return [{"start": 0.0, "end": total_dur, "text": clean_words(" ".join(sentences)) or "Dars"}]
+
+    end_time = [None] * len(flat)
+    if words:
+        wtoks = [_norm_tok(w[2]) for w in words]
+        sm = SequenceMatcher(None, flat, wtoks, autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    end_time[i1 + k] = words[j1 + k][1]
+
+    known = [i for i, t in enumerate(end_time) if t is not None]
+    if not known:
+        # So'z vaqtlari yo'q bo'lsa, gaplarni segment vaqtlariga proporsional taqsimlaymiz
+        for i in range(len(flat)):
+            end_time[i] = total_dur * (i + 1) / len(flat)
+    else:
+        for i in range(len(flat)):
+            if end_time[i] is not None:
+                continue
+            prev = max((k for k in known if k < i), default=None)
+            nxt = min((k for k in known if k > i), default=None)
+            t0, i0 = (end_time[prev], prev) if prev is not None else (0.0, -1)
+            t1, i1 = (end_time[nxt], nxt) if nxt is not None else (total_dur, len(flat))
+            end_time[i] = t0 + (t1 - t0) * (i - i0) / max(i1 - i0, 1)
+
+    grouped, prev_b = [], 0.0
+    for k, b_idx in enumerate(bounds):
+        b = end_time[b_idx - 1]
+        if k == len(bounds) - 1:
+            b = total_dur
+        b = min(max(b, prev_b + 0.3), total_dur)
+        grouped.append({"start": round(prev_b, 2), "end": round(b, 2), "text": texts[k]})
+        prev_b = b
+    return grouped
 
 
 def build_scenes_json(grouped, topic: str, total_dur: float):
@@ -378,10 +487,13 @@ def _process_audio_core(
     use_groq_llm: bool = True,
     progress_cb=None,
     language: str = "uz",
+    script_text: str | None = None,
 ):
     """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
 
     language: Whisper uchun qat'iy til kodi ("uz" yoki "en"). Avto-aniqlash ishlatilmaydi.
+    script_text: ixtiyoriy. Berilsa, Whisper matni o'rniga shu matn ishlatiladi,
+                 audio esa faqat vaqt belgilari uchun moslanadi.
     """
     if language not in SUPPORTED_LANGS:
         raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
@@ -403,19 +515,27 @@ def _process_audio_core(
         if k not in keys:
             keys.append(k)
 
+    sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
+
     active_key = keys[0] if keys else ""
     if keys:
         log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
         try:
-            grouped, active_key = _run_with_key_rotation(
-                keys, lambda k: transcribe_groq(str(audio_path), k, language=language), log
+            (segments, words), active_key = _run_with_key_rotation(
+                keys, lambda k: transcribe_groq_raw(str(audio_path), k, language=language), log
             )
         except Exception as exc:
             log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
-            grouped = transcribe_and_group(str(audio_path), model_size=model_size, language=language)
+            segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
     else:
         log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
-        grouped = transcribe_and_group(str(audio_path), model_size=model_size, language=language)
+        segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
+
+    if sentences:
+        grouped = align_script(sentences, words, segments, total_dur)
+        log(f"[1/5] Matn audioga moslandi: {len(grouped)} ta gap, vaqtlari hisoblandi.")
+    else:
+        grouped = group_raw_segments(segments, total_dur)
 
     spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
     if keys and use_groq_llm:
@@ -498,6 +618,7 @@ def main():
     ap.add_argument("--lang", default="uz", choices=list(SUPPORTED_LANGS), help="Audio tili: uz yoki en")
     ap.add_argument("--groq-key", default="", help="Ixtiyoriy bepul Groq API kaliti")
     ap.add_argument("--keep-work", action="store_true", help="Ishchi fayllarni (kadrlar, oraliq MP4) o'chirmaslik")
+    ap.add_argument("--script", default="", help="Ixtiyoriy: dars matni (.txt) — audio shu matnga moslanadi")
     args = ap.parse_args()
 
     audio_path = Path(args.audio).resolve()
@@ -518,6 +639,7 @@ def main():
         language=args.lang,
         groq_api_key=args.groq_key,
         cleanup_work=not args.keep_work,
+        script_text=(Path(args.script).read_text(encoding="utf-8") if args.script else None),
     )
     print(f"\nTAYYOR! Yakuniy video: {out_mp4}")
 

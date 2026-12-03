@@ -49,6 +49,14 @@ uploaded = st.file_uploader(
     type=["wav", "mp3", "m4a", "ogg", "flac"],
 )
 
+script_text = st.text_area(
+    "Dars matni (ixtiyoriy)",
+    value="",
+    height=160,
+    placeholder="Audioda aytilayotgan matnni shu yerga qo'ying. Bo'sh qoldirsangiz, matn audiodan avtomatik olinadi.",
+    help="Matn berilsa, ekrandagi so'zlar faqat shu matndan olinadi va audio vaqtlariga moslanadi.",
+)
+
 if uploaded is not None:
     st.audio(uploaded)
     if not all_keys:
@@ -81,6 +89,7 @@ if uploaded is not None:
                         use_groq_llm=use_groq_llm,
                         progress_cb=on_progress,
                         language=language,
+                        script_text=script_text.strip() or None,
                     )
             except RuntimeError as exc:
                 # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
