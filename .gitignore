@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.mp4
+*.wav
+*.m4a
+*.mp3
+*.zip
+ishlar/
+sinov/
+embedded_questions/
+doskada_out/
+.venv/
+venv/
+.streamlit/secrets.toml

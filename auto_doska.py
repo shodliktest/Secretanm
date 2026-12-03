@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""auto_doska.py — Audio fayldan (Groq API yoki 100% oflayn faster-whisper orqali) doska videosi yaratuvchi skript."""
+import argparse
+import gc
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE / "doskada-qahramon" / "scripts"
+DOSKADA_PY = SCRIPTS / "doskada.py"
+OUTRO_PY = SCRIPTS / "add_outro_and_avatar.py"
+VERIFY_PY = SCRIPTS / "verify_sync.py"
+
+VALID_ICONS = {
+    "bank", "coin", "money", "bag", "card", "person", "house", "building",
+    "shop", "document", "lock", "clock", "chart", "phone", "idea", "check",
+    "cross", "star", "book", "cup", "water", "apple", "car", "calendar", "pen", "friends",
+}
+
+ICON_KEYWORDS = [
+    ("book", ["kitob", "book", "read", "o'qi", "dars"]),
+    ("money", ["pul", "money", "dollar", "narx", "so'm"]),
+    ("coin", ["tanga", "coin", "foyda"]),
+    ("bank", ["bank", "kredit", "omonat"]),
+    ("phone", ["telefon", "phone", "mobil", "ilova", "app"]),
+    ("clock", ["vaqt", "soat", "time", "daqiqa", "soniya"]),
+    ("calendar", ["kun", "sana", "hafta", "yil", "monday", "calendar"]),
+    ("chart", ["o'sish", "grafik", "statistika", "foiz", "daraja", "b1", "b2", "c1", "c2"]),
+    ("car", ["mashina", "avto", "car"]),
+    ("house", ["uy", "house", "home"]),
+    ("friends", ["do'st", "friend", "jamoa"]),
+    ("lock", ["xavfsiz", "qulf", "parol", "inkor", "lock"]),
+    ("check", ["to'g'ri", "javob", "check", "tayyor", "yaxshi"]),
+    ("cross", ["xato", "noto'g'ri", "mumkin emas", "cross"]),
+    ("idea", ["savol", "g'oya", "formula", "qoida", "idea", "embedded"]),
+]
+
+
+def get_duration(path: str) -> float:
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
+    ], text=True)
+    return float(out.strip())
+
+
+def has_audio_channels(path: str) -> int:
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=channels",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
+    ], text=True)
+    return int(out.strip() or 1)
+
+
+def pick_icon(text: str, idx: int) -> str:
+    low = text.lower()
+    for icon, kws in ICON_KEYWORDS:
+        if any(k in low for k in kws):
+            return icon
+    fallback = ["idea", "book", "chart", "star", "check"]
+    return fallback[idx % len(fallback)]
+
+
+def clean_words(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def split_label_lines(s: str, max_chars: int = 20, max_lines: int = 2):
+    words = clean_words(s).split()
+    lines, cur = [], ""
+    for w in words:
+        cand = (cur + " " + w).strip()
+        if len(cand) <= max_chars:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w[:max_chars]
+            if len(lines) >= max_lines:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return lines or [""]
+
+
+def group_raw_segments(raw, total_dur: float):
+    if not raw:
+        return [{"start": 0.0, "end": total_dur, "text": "Dars"}]
+    grouped = []
+    cur_start = 0.0
+    cur_texts = []
+    for i, (st, en, txt) in enumerate(raw):
+        cur_texts.append(txt)
+        elapsed = en - cur_start
+        is_last = (i == len(raw) - 1)
+        if is_last:
+            grouped.append({"start": cur_start, "end": total_dur, "text": " ".join(cur_texts)})
+        elif elapsed >= 7.5:
+            next_st = raw[i + 1][0]
+            boundary = round((en + next_st) / 2.0, 2)
+            grouped.append({"start": cur_start, "end": boundary, "text": " ".join(cur_texts)})
+            cur_start = boundary
+            cur_texts = []
+    return grouped
+
+
+def transcribe_groq(audio_path: str, api_key: str):
+    import requests
+    total_dur = round(get_duration(audio_path), 2)
+    with open(audio_path, "rb") as f:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            data={
+                "model": "whisper-large-v3-turbo",
+                "response_format": "verbose_json",
+                "timestamp_granularities[]": "segment",
+            },
+            files={"file": (Path(audio_path).name, f)},
+            timeout=120,
+        )
+    resp.raise_for_status()
+    data = resp.json()
+    raw = [
+        (float(s["start"]), float(s["end"]), clean_words(s["text"]))
+        for s in data.get("segments", [])
+        if clean_words(s.get("text", ""))
+    ]
+    return group_raw_segments(raw, total_dur)
+
+
+def transcribe_and_group(audio_path: str, model_size: str = "base"):
+    from faster_whisper import WhisperModel
+    try:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8", local_files_only=True)
+    except Exception:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+
+    segments, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True)
+    raw = [(float(s.start), float(s.end), clean_words(s.text)) for s in segments if clean_words(s.text)]
+    total_dur = round(get_duration(audio_path), 2)
+    return group_raw_segments(raw, total_dur)
+
+
+def build_scenes_json(grouped, topic: str, total_dur: float):
+    scenes = []
+    for i, g in enumerate(grouped):
+        dur = round(g["end"] - g["start"], 2)
+        if dur < 1.5:
+            dur = 1.5
+        spoken = g["text"]
+        words = spoken.split()
+        top_words = words[:6] if len(words) > 6 else words
+        kw = max(top_words, key=lambda w: len(re.sub(r"[^\w']", "", w))) if top_words else "Dars"
+        kw_clean = re.sub(r"[^\w'ʻʼ-]", "", kw) or (top_words[0] if top_words else "Dars")
+        top_text = " ".join(
+            f"^{w}^" if w == kw and kw_clean else w for w in top_words
+        )
+        rest = " ".join(words[len(top_words):])
+        label_lines = split_label_lines(rest or spoken, max_chars=20, max_lines=2)
+        icon = pick_icon(spoken, i)
+
+        drawing = [{"type": "icon", "name": icon, "at": [0.50, 0.30], "size": 0.28, "color": "yellow" if i % 2 == 0 else "blue"}]
+        if label_lines and label_lines[0]:
+            drawing.append({"type": "label", "text": label_lines[0], "at": [0.50, 0.62], "size": 0.085, "bold": True, "color": "white"})
+        if len(label_lines) > 1 and label_lines[1]:
+            drawing.append({"type": "label", "text": label_lines[1], "at": [0.50, 0.76], "size": 0.085, "color": "yellow"})
+
+        sc = {
+            "duration": dur,
+            "text": top_text,
+            "highlight": kw_clean,
+            "drawing": drawing,
+            "voice": spoken,
+        }
+        if i == 0:
+            sc["title"] = True
+        scenes.append(sc)
+
+    diff = round(total_dur - sum(s["duration"] for s in scenes), 2)
+    scenes[-1]["duration"] = round(max(1.5, scenes[-1]["duration"] + diff), 2)
+
+    return {
+        "topic": topic,
+        "format": "9:16",
+        "duration": total_dur,
+        "scenes": scenes,
+    }
+
+
+def enhance_scenes_with_groq(base_spec: dict, api_key: str) -> dict:
+    """Groq LLM orqali doskadagi sarlavha, kalit so'z va ikonkalar dizaynini boyitadi."""
+    import requests
+    prompts = [
+        {"idx": i, "voice": sc["voice"]}
+        for i, sc in enumerate(base_spec["scenes"])
+    ]
+    sys_msg = (
+        "Siz qora doskada qisqa dars slaydlari tuzuvchi yordamchisiz. "
+        "Har bir sahna uchun JSON obyekt qaytaring: {\"scenes\": [{\"idx\": 0, \"text\": \"...\", "
+        "\"highlight\": \"...\", \"icon\": \"idea\", \"line1\": \"...\", \"line2\": \"...\"}]}. "
+        "Qoidalar: text 3-7 so'zdan oshmasin va highlight so'zi text ichida ^so'z^ ko'rinishida bo'lsin; "
+        "line1 va line2 har biri 20 belgidan oshmasin (qisqa misol yoki formula); "
+        f"icon faqat quyidagilardan biri bo'lsin: {', '.join(sorted(VALID_ICONS))}."
+    )
+    resp = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": "llama-3.3-70b-versatile",
+            "response_format": {"type": "json_object"},
+            "temperature": 0.3,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": json.dumps(prompts, ensure_ascii=False)},
+            ],
+        },
+        timeout=60,
+    )
+    resp.raise_for_status()
+    content = resp.json()["choices"][0]["message"]["content"]
+    ai_items = {item["idx"]: item for item in json.loads(content).get("scenes", []) if "idx" in item}
+
+    for i, sc in enumerate(base_spec["scenes"]):
+        item = ai_items.get(i)
+        if not item:
+            continue
+        txt = clean_words(str(item.get("text", "")))
+        hl = clean_words(str(item.get("highlight", "")))
+        if txt and len(txt.split()) <= 10 and hl and hl.lower() in txt.replace("^", "").replace("~", "").lower():
+            sc["text"] = txt
+            sc["highlight"] = hl
+        icon = str(item.get("icon", "")).strip().lower()
+        if icon not in VALID_ICONS:
+            icon = pick_icon(sc["voice"], i)
+        l1 = clean_words(str(item.get("line1", "")))[:20]
+        l2 = clean_words(str(item.get("line2", "")))[:20]
+        drawing = [{"type": "icon", "name": icon, "at": [0.50, 0.30], "size": 0.28, "color": "yellow" if i % 2 == 0 else "blue"}]
+        if l1:
+            drawing.append({"type": "label", "text": l1, "at": [0.50, 0.62], "size": 0.085, "bold": True, "color": "white"})
+        if l2:
+            drawing.append({"type": "label", "text": l2, "at": [0.50, 0.76], "size": 0.085, "color": "yellow"})
+        sc["drawing"] = drawing
+    return base_spec
+
+
+def collect_groq_keys(explicit_keys: str = "", extra_dict=None) -> list[str]:
+    """GROQ_API_KEY, GROQ_API_1..10, GROQ_API_KEY_1..10 va vergul/yangi qatorli kalitlarni yig'adi."""
+    raw_items = []
+    if explicit_keys:
+        raw_items.extend(re.split(r"[\s,;]+", explicit_keys.strip()))
+
+    sources = [os.environ]
+    if extra_dict is not None:
+        sources.insert(0, extra_dict)
+
+    names = ["GROQ_API_KEY", "GROQ_API_KEYS"]
+    names += [f"GROQ_API_{i}" for i in range(1, 11)]
+    names += [f"GROQ_API_KEY_{i}" for i in range(1, 11)]
+
+    for src in sources:
+        for name in names:
+            try:
+                val = src.get(name, "")
+            except Exception:
+                val = ""
+            if val:
+                raw_items.extend(re.split(r"[\s,;]+", str(val).strip()))
+
+    keys, seen = [], set()
+    for k in raw_items:
+        k = k.strip()
+        if k and k not in seen:
+            seen.add(k)
+            keys.append(k)
+    return keys
+
+
+def _run_with_key_rotation(keys: list[str], fn, log):
+    last_err = None
+    for idx, key in enumerate(keys, 1):
+        try:
+            return fn(key), key
+        except Exception as exc:
+            last_err = exc
+            masked = f"...{key[-4:]}" if len(key) >= 4 else "***"
+            log(f"Groq kalit #{idx} ({masked}) ishlamadi ({exc}), keyingisiga o'tilmoqda...")
+    raise last_err or RuntimeError("Hech qaysi Groq API kaliti ishlamadi.")
+
+
+def cleanup_render_files(work_dir: Path, keep: Path | None = None):
+    """Ishchi papkani (kadrlar PNG, sfx WAV, namuna kadrlar, oraliq MP4) o'chiradi.
+
+    `keep` (yakuniy MP4) ishchi papka ichida bo'lmasligi kerak — ikkala chaqiruvchida ham shunday.
+    """
+    if keep is not None and Path(keep).resolve().is_relative_to(Path(work_dir).resolve()):
+        raise ValueError("Yakuniy fayl ishchi papka ichida bo'lmasligi kerak")
+    shutil.rmtree(work_dir, ignore_errors=True)
+    gc.collect()
+
+
+def process_audio(
+    audio_path: Path,
+    work_dir: Path,
+    out_mp4: Path,
+    cleanup_work: bool = True,
+    **kwargs,
+):
+    """Audio fayldan doska videosini yaratadi. Yakunda (muvaffaqiyatli yoki xato bo'lsa ham)
+    ishchi fayllarni o'chiradi — shunda ularning diskda va xotirada to'planib qolishining oldi olinadi.
+    Yakuniy video (out_mp4) saqlanadi."""
+    try:
+        return _process_audio_core(audio_path=audio_path, work_dir=work_dir, out_mp4=out_mp4, **kwargs)
+    finally:
+        if cleanup_work:
+            cleanup_render_files(work_dir, keep=out_mp4)
+
+
+def _process_audio_core(
+    audio_path: Path,
+    work_dir: Path,
+    out_mp4: Path,
+    sfx_volume: float = 0.10,
+    crf: int = 26,
+    model_size: str = "base",
+    add_outro: bool = True,
+    groq_api_key: str = "",
+    groq_api_keys: list[str] | None = None,
+    use_groq_llm: bool = True,
+    progress_cb=None,
+):
+    """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi."""
+    def log(msg: str):
+        if progress_cb:
+            progress_cb(msg)
+        else:
+            print(msg)
+
+    out_dir = work_dir / "natija"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    slug = re.sub(r"[^\w-]+", "_", audio_path.stem).strip("_") or "dars"
+    total_dur = round(get_duration(str(audio_path)), 2)
+
+    keys = list(groq_api_keys or [])
+    for k in collect_groq_keys(groq_api_key):
+        if k not in keys:
+            keys.append(k)
+
+    active_key = keys[0] if keys else ""
+    if keys:
+        log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
+        try:
+            grouped, active_key = _run_with_key_rotation(
+                keys, lambda k: transcribe_groq(str(audio_path), k), log
+            )
+        except Exception as exc:
+            log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
+            grouped = transcribe_and_group(str(audio_path), model_size=model_size)
+    else:
+        log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
+        grouped = transcribe_and_group(str(audio_path), model_size=model_size)
+
+    spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
+    if keys and use_groq_llm:
+        ordered_keys = [active_key] + [k for k in keys if k != active_key] if active_key else keys
+        try:
+            log("[2/5] Groq Llama 3.3 bilan doska matn va ikonkalari bezatilmoqda...")
+            spec, _ = _run_with_key_rotation(
+                ordered_keys, lambda k: enhance_scenes_with_groq(spec, k), log
+            )
+        except Exception as exc:
+            log(f"Groq bezak o'tkazib yuborildi ({exc}), standart ssenariy ishlatiladi.")
+
+    json_path = work_dir / "sahnalar.json"
+    json_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"[2/5] Ssenariy tayyor: {len(spec['scenes'])} sahna.")
+
+    log("[3/5] Doska animatsiyasi render qilinmoqda...")
+    subprocess.run([
+        sys.executable, str(DOSKADA_PY), "render", str(json_path),
+        "--out", str(out_dir), "--name", f"{slug}_doska",
+        "--sfx-volume", str(sfx_volume)
+    ], check=True)
+
+    doska_mp4 = out_dir / f"{slug}_doska.mp4"
+    ovozli_mp4 = out_dir / f"{slug}_ovozli.mp4"
+
+    log(f"[4/5] 100% diktor ovozi + {int(sfx_volume * 100)}% bo'r tovushi birlashtirilmoqda...")
+    ch = has_audio_channels(str(audio_path))
+    vo_filter = (
+        "[0:a]aresample=44100,pan=stereo|c0=c0|c1=c0,aformat=sample_fmts=fltp[vo];"
+        if ch == 1 else
+        "[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[vo];"
+    )
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(audio_path), "-i", str(doska_mp4),
+        "-filter_complex",
+        vo_filter +
+        "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[sfx];"
+        "[vo][sfx]amix=inputs=2:duration=shortest:normalize=0[aout]",
+        "-map", "1:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest",
+        str(ovozli_mp4)
+    ], check=True)
+
+    if add_outro:
+        log("[5/5] @SHodlikai avatari va 5s outro qo'shilmoqda...")
+        subprocess.run([
+            sys.executable, str(OUTRO_PY),
+            "--input", str(ovozli_mp4), "--out", str(out_mp4), "--crf", str(crf)
+        ], check=True)
+        subprocess.run([
+            sys.executable, str(VERIFY_PY),
+            "--json", str(json_path), "--video", str(out_mp4),
+            "--sample-dir", str(work_dir / "sync_samples")
+        ], check=True)
+    else:
+        log("[5/5] Yakuniy fayl saqlanmoqda...")
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(ovozli_mp4), "-c:v", "libx264", "-preset", "medium",
+            "-crf", str(crf), "-c:a", "copy", str(out_mp4)
+        ], check=True)
+
+    return out_mp4, json_path, spec
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Audio fayldan to'liq doska videosi yasash")
+    ap.add_argument("audio", help="Audio fayl yo'li (.wav, .mp3, .m4a, .ogg)")
+    ap.add_argument("--sfx-volume", type=float, default=0.10, help="Bo'r tovushi balandligi (standart 0.10 = 10%%)")
+    ap.add_argument("--model", default="base", help="Lokal Whisper modeli (tiny, base, small)")
+    ap.add_argument("--groq-key", default="", help="Ixtiyoriy bepul Groq API kaliti")
+    ap.add_argument("--keep-work", action="store_true", help="Ishchi fayllarni (kadrlar, oraliq MP4) o'chirmaslik")
+    args = ap.parse_args()
+
+    audio_path = Path(args.audio).resolve()
+    if not audio_path.exists():
+        print(f"XATO: Audio fayl topilmadi: {audio_path}", file=sys.stderr)
+        sys.exit(1)
+
+    slug = re.sub(r"[^\w-]+", "_", audio_path.stem).strip("_") or "dars"
+    work_dir = HERE / "ishlar" / slug
+    desktop_mp4 = Path.home() / "Desktop" / f"{slug}_tayyor.mp4"
+
+    out_mp4, _, _ = process_audio(
+        audio_path=audio_path,
+        work_dir=work_dir,
+        out_mp4=desktop_mp4,
+        sfx_volume=args.sfx_volume,
+        model_size=args.model,
+        groq_api_key=args.groq_key,
+        cleanup_work=not args.keep_work,
+    )
+    print(f"\nTAYYOR! Yakuniy video: {out_mp4}")
+
+
+if __name__ == "__main__":
+    main()
