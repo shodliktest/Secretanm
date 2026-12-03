@@ -6,7 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from auto_doska import collect_groq_keys, process_audio
+from auto_doska import collect_groq_keys, parse_scene_plan, process_audio
 
 st.set_page_config(
     page_title="Doskada Qahramon — Audio dan Video",
@@ -44,6 +44,11 @@ with st.sidebar:
 
 all_keys = collect_groq_keys(groq_input, extra_dict=st.secrets if secret_keys else None)
 
+plan_file = st.file_uploader(
+    "Sahna fayli (ixtiyoriy: .json yoki .py) — bo'lsa, Whisper va LLM o'tkazib yuboriladi",
+    type=["json", "py", "txt"],
+)
+
 uploaded = st.file_uploader(
     "Audio fayl yuklang (.wav, .mp3, .m4a, .ogg, .flac)",
     type=["wav", "mp3", "m4a", "ogg", "flac"],
@@ -77,6 +82,7 @@ if uploaded is not None:
                 log_box.info("\n\n".join(logs))
 
             try:
+                scene_plan = parse_scene_plan(plan_file.getvalue().decode("utf-8")) if plan_file is not None else None
                 with st.spinner("Video tayyorlanmoqda, biroz kuting..."):
                     final_mp4, json_path, spec = process_audio(
                         audio_path=audio_path,
@@ -90,8 +96,9 @@ if uploaded is not None:
                         progress_cb=on_progress,
                         language=language,
                         script_text=script_text.strip() or None,
+                        scene_plan=scene_plan,
                     )
-            except RuntimeError as exc:
+            except (RuntimeError, ValueError) as exc:
                 # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
                 st.error(str(exc))
                 st.stop()

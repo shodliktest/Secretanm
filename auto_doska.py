@@ -446,6 +446,83 @@ def _run_with_key_rotation(keys: list[str], fn, log):
     raise last_err or RuntimeError("Hech qaysi Groq API kaliti ishlamadi.")
 
 
+# ---------- O'qituvchi sahna rejasi (scenes_data) ----------
+
+def parse_scene_plan(text: str) -> list:
+    """Sahna rejasini o'qiydi: JSON yoki 'scenes_data = [...]' ko'rinishidagi Python ro'yxati.
+    Kod bajarilmaydi — faqat ast.literal_eval ishlatiladi."""
+    import ast
+    raw = (text or "").strip()
+    if not raw:
+        raise ValueError("Sahna fayli bo'sh")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        start, end = raw.find("["), raw.rfind("]")
+        if start < 0 or end <= start:
+            raise ValueError("Sahna fayli tushunarsiz: sahnalar ro'yxati ([...]) topilmadi")
+        try:
+            data = ast.literal_eval(raw[start:end + 1])
+        except (ValueError, SyntaxError) as exc:
+            raise ValueError(f"Sahna faylida sintaksis xatosi: {exc}")
+    if isinstance(data, dict) and "scenes" in data:
+        data = data["scenes"]
+    if not isinstance(data, list) or not data:
+        raise ValueError("Sahnalar ro'yxati bo'sh yoki noto'g'ri")
+    for i, p in enumerate(data, 1):
+        if not isinstance(p, dict) or "start" not in p or "end" not in p or not p.get("blocks"):
+            raise ValueError(f"{i}-sahna noto'g'ri: start, end va blocks bo'lishi kerak")
+        if float(p["end"]) <= float(p["start"]):
+            raise ValueError(f"{i}-sahna: end start dan katta bo'lishi kerak")
+    return data
+
+
+PLAN_COLORS = {"white", "yellow", "blue", "cyan", "green", "red"}
+
+
+def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
+    """Sahna rejasini renderer spec'iga aylantiradi. Vaqtlar o'qituvchi bergancha olinadi,
+    oxirgi sahna audio oxirigacha cho'ziladi. Matn Whisper/LLM'siz, aynan rejadagidek chiqadi."""
+    scenes = []
+    n = len(plan)
+    for i, p in enumerate(plan):
+        start = round(float(p["start"]), 2)
+        nxt = round(float(plan[i + 1]["start"]), 2) if i + 1 < n else round(total_dur, 2)
+        dur = round(nxt - start, 2)
+        if dur <= 0:
+            raise ValueError(f"{i + 1}-sahna vaqti noto'g'ri (start={start}, keyingi={nxt})")
+        blocks = p.get("blocks", [])
+        drawing = []
+        for k, b in enumerate(blocks[:4]):
+            color = b.get("color", "white")
+            drawing.append({
+                "type": "label",
+                "text": str(b.get("text", "")),
+                "at": [0.50, round(0.36 + k * 0.13, 3)],
+                "size": 0.062,
+                "bold": False,
+                "color": color if color in PLAN_COLORS else "white",
+            })
+        title = str(p.get("title", "")).strip() or f"{i + 1}-sahna"
+        # Kalit so'z sarlavhada bo'lishi shart (renderer shu yerdan qidiradi).
+        # Berilmagan yoki sarlavhada yo'q bo'lsa — sarlavhadagi eng uzun so'z olinadi.
+        hl = str(p.get("highlight", "")).strip()
+        if not hl or hl.lower() not in title.lower():
+            toks = re.findall(r"[^\W\d_][\w'ʻʼ-]*", title)
+            hl = max(toks, key=len) if toks else ""
+        sc = {
+            "duration": dur,
+            "text": title,
+            "title": True,
+            "drawing": drawing,
+            "voice": " ".join(str(b.get("text", "")) for b in blocks),
+        }
+        if hl:
+            sc["highlight"] = hl
+        scenes.append(sc)
+    return {"topic": topic, "format": "9:16", "duration": round(total_dur, 2), "scenes": scenes}
+
+
 def cleanup_render_files(work_dir: Path, keep: Path | None = None):
     """Ishchi papkani (kadrlar PNG, sfx WAV, namuna kadrlar, oraliq MP4) o'chiradi.
 
@@ -488,6 +565,7 @@ def _process_audio_core(
     progress_cb=None,
     language: str = "uz",
     script_text: str | None = None,
+    scene_plan: list | None = None,
 ):
     """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
 
@@ -515,30 +593,36 @@ def _process_audio_core(
         if k not in keys:
             keys.append(k)
 
-    sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
+    use_llm = use_groq_llm
+    if scene_plan is not None:
+        log(f"[1/5] O'qituvchi sahna rejasi ishlatilmoqda ({len(scene_plan)} ta sahna). Whisper va LLM o'tkazib yuborildi.")
+        spec = plan_to_spec(scene_plan, total_dur, slug.replace("_", " ").title())
+        use_llm = False
+    else:
+        sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
 
-    active_key = keys[0] if keys else ""
-    if keys:
-        log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
-        try:
-            (segments, words), active_key = _run_with_key_rotation(
-                keys, lambda k: transcribe_groq_raw(str(audio_path), k, language=language), log
-            )
-        except Exception as exc:
-            log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
+        active_key = keys[0] if keys else ""
+        if keys:
+            log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
+            try:
+                (segments, words), active_key = _run_with_key_rotation(
+                    keys, lambda k: transcribe_groq_raw(str(audio_path), k, language=language), log
+                )
+            except Exception as exc:
+                log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
+                segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
+        else:
+            log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
             segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
-    else:
-        log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
-        segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
 
-    if sentences:
-        grouped = align_script(sentences, words, segments, total_dur)
-        log(f"[1/5] Matn audioga moslandi: {len(grouped)} ta gap, vaqtlari hisoblandi.")
-    else:
-        grouped = group_raw_segments(segments, total_dur)
+        if sentences:
+            grouped = align_script(sentences, words, segments, total_dur)
+            log(f"[1/5] Matn audioga moslandi: {len(grouped)} ta gap, vaqtlari hisoblandi.")
+        else:
+            grouped = group_raw_segments(segments, total_dur)
 
-    spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
-    if keys and use_groq_llm:
+        spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
+    if keys and use_llm:
         ordered_keys = [active_key] + [k for k in keys if k != active_key] if active_key else keys
         try:
             log("[2/5] Groq Llama 3.3 bilan doska matn va ikonkalari bezatilmoqda...")
@@ -619,6 +703,7 @@ def main():
     ap.add_argument("--groq-key", default="", help="Ixtiyoriy bepul Groq API kaliti")
     ap.add_argument("--keep-work", action="store_true", help="Ishchi fayllarni (kadrlar, oraliq MP4) o'chirmaslik")
     ap.add_argument("--script", default="", help="Ixtiyoriy: dars matni (.txt) — audio shu matnga moslanadi")
+    ap.add_argument("--plan", default="", help="Ixtiyoriy: o'qituvchi sahna rejasi (.json yoki .py) — Whisper va LLM o'tkazib yuboriladi")
     args = ap.parse_args()
 
     audio_path = Path(args.audio).resolve()
@@ -640,6 +725,7 @@ def main():
         groq_api_key=args.groq_key,
         cleanup_work=not args.keep_work,
         script_text=(Path(args.script).read_text(encoding="utf-8") if args.script else None),
+        scene_plan=(parse_scene_plan(Path(args.plan).read_text(encoding="utf-8")) if args.plan else None),
     )
     print(f"\nTAYYOR! Yakuniy video: {out_mp4}")
 
