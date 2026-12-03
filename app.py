@@ -34,6 +34,9 @@ with st.sidebar:
         placeholder="gsk_...\ngsk_...",
         help="Secrets da GROQ_API_1 .. GROQ_API_10 shaklida saqlashingiz yoki bu yerga har qatorga bittadan yozishingiz mumkin.",
     )
+    lang_label = st.radio("Audio tili", ["O'zbek (uz)", "English (en)"], index=0, horizontal=True,
+                          help="Til qat'iy belgilanadi, avto-aniqlash ishlatilmaydi.")
+    language = "en" if lang_label.startswith("English") else "uz"
     use_groq_llm = st.checkbox("Groq AI bilan doska matn/ikonka bezash", value=True)
     sfx_percent = st.slider("Doska va boʻr tovushi (%)", min_value=0, max_value=100, value=10, step=5)
     crf = st.slider("Video siqish (CRF)", min_value=20, max_value=30, value=26, help="Kichik raqam = yuqori sifat va kattaroq fayl.")
@@ -76,6 +79,7 @@ if uploaded is not None:
                     groq_api_keys=all_keys,
                     use_groq_llm=use_groq_llm,
                     progress_cb=on_progress,
+                    language=language,
                 )
 
             video_bytes = final_mp4.read_bytes()

@@ -110,7 +110,10 @@ def group_raw_segments(raw, total_dur: float):
     return grouped
 
 
-def transcribe_groq(audio_path: str, api_key: str):
+SUPPORTED_LANGS = {"uz": "O'zbek", "en": "English"}
+
+
+def transcribe_groq(audio_path: str, api_key: str, language: str = "uz"):
     import requests
     total_dur = round(get_duration(audio_path), 2)
     with open(audio_path, "rb") as f:
@@ -119,6 +122,7 @@ def transcribe_groq(audio_path: str, api_key: str):
             headers={"Authorization": f"Bearer {api_key}"},
             data={
                 "model": "whisper-large-v3-turbo",
+                "language": language,  # qat'iy til: avto-aniqlash o'rniga
                 "response_format": "verbose_json",
                 "timestamp_granularities[]": "segment",
             },
@@ -135,14 +139,14 @@ def transcribe_groq(audio_path: str, api_key: str):
     return group_raw_segments(raw, total_dur)
 
 
-def transcribe_and_group(audio_path: str, model_size: str = "base"):
+def transcribe_and_group(audio_path: str, model_size: str = "base", language: str = "uz"):
     from faster_whisper import WhisperModel
     try:
         model = WhisperModel(model_size, device="cpu", compute_type="int8", local_files_only=True)
     except Exception:
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-    segments, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True)
+    segments, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True, language=language)
     raw = [(float(s.start), float(s.end), clean_words(s.text)) for s in segments if clean_words(s.text)]
     total_dur = round(get_duration(audio_path), 2)
     return group_raw_segments(raw, total_dur)
@@ -334,8 +338,14 @@ def _process_audio_core(
     groq_api_keys: list[str] | None = None,
     use_groq_llm: bool = True,
     progress_cb=None,
+    language: str = "uz",
 ):
-    """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi."""
+    """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
+
+    language: Whisper uchun qat'iy til kodi ("uz" yoki "en"). Avto-aniqlash ishlatilmaydi.
+    """
+    if language not in SUPPORTED_LANGS:
+        raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
     def log(msg: str):
         if progress_cb:
             progress_cb(msg)
@@ -359,14 +369,14 @@ def _process_audio_core(
         log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
         try:
             grouped, active_key = _run_with_key_rotation(
-                keys, lambda k: transcribe_groq(str(audio_path), k), log
+                keys, lambda k: transcribe_groq(str(audio_path), k, language=language), log
             )
         except Exception as exc:
             log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
-            grouped = transcribe_and_group(str(audio_path), model_size=model_size)
+            grouped = transcribe_and_group(str(audio_path), model_size=model_size, language=language)
     else:
         log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
-        grouped = transcribe_and_group(str(audio_path), model_size=model_size)
+        grouped = transcribe_and_group(str(audio_path), model_size=model_size, language=language)
 
     spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
     if keys and use_groq_llm:
@@ -439,6 +449,7 @@ def main():
     ap.add_argument("audio", help="Audio fayl yo'li (.wav, .mp3, .m4a, .ogg)")
     ap.add_argument("--sfx-volume", type=float, default=0.10, help="Bo'r tovushi balandligi (standart 0.10 = 10%%)")
     ap.add_argument("--model", default="base", help="Lokal Whisper modeli (tiny, base, small)")
+    ap.add_argument("--lang", default="uz", choices=list(SUPPORTED_LANGS), help="Audio tili: uz yoki en")
     ap.add_argument("--groq-key", default="", help="Ixtiyoriy bepul Groq API kaliti")
     ap.add_argument("--keep-work", action="store_true", help="Ishchi fayllarni (kadrlar, oraliq MP4) o'chirmaslik")
     args = ap.parse_args()
@@ -458,6 +469,7 @@ def main():
         out_mp4=desktop_mp4,
         sfx_volume=args.sfx_volume,
         model_size=args.model,
+        language=args.lang,
         groq_api_key=args.groq_key,
         cleanup_work=not args.keep_work,
     )
