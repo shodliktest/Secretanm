@@ -406,11 +406,18 @@ def _process_audio_core(
     log(f"[2/5] Ssenariy tayyor: {len(spec['scenes'])} sahna.")
 
     log("[3/5] Doska animatsiyasi render qilinmoqda...")
-    subprocess.run([
+    render = subprocess.run([
         sys.executable, str(DOSKADA_PY), "render", str(json_path),
         "--out", str(out_dir), "--name", f"{slug}_doska",
         "--sfx-volume", str(sfx_volume)
-    ], check=True)
+    ], capture_output=True, text=True)
+    if render.returncode != 0:
+        # Manfiy kod — jarayon signal bilan o'ldirilgan (masalan, xotira yetmasligi: SIGKILL = -9)
+        reason = "xotira yetishmadi yoki jarayon majburan to'xtatildi" if render.returncode < 0 else "render skripti xato qaytardi"
+        tail = (render.stderr or render.stdout or "").strip()[-1500:]
+        raise RuntimeError(f"Render xatosi (kod {render.returncode}): {reason}.\n{tail}".rstrip())
+    if render.stdout:
+        log(render.stdout.strip().splitlines()[-1])
 
     doska_mp4 = out_dir / f"{slug}_doska.mp4"
     ovozli_mp4 = out_dir / f"{slug}_ovozli.mp4"
