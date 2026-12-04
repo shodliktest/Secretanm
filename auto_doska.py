@@ -593,6 +593,38 @@ def _split_long(text, limit):
     return [" ".join(words[:cut]), " ".join(words[cut:])]
 
 
+# Kalit so'z -> shakl (ICONS nomi). Birinchi mos kelgani olinadi.
+KEYWORD_ICONS = [
+    (r"\b(car|cars|drive|driving|taxi|bus)\b", "car"),
+    (r"\b(house|home|rent|apartment)\b", "house"),
+    (r"\b(book|books|read|reading|novel|library)\b", "book"),
+    (r"\b(man|woman|student|girl|boy|brother|sister|person|who|whom|whose|he|she)\b", "person"),
+    (r"\b(phone|phones|text|message)\b", "phone"),
+    (r"\b(money|pay|paid|cash|price|cost|bank|card|coin|salary)\b", "money"),
+    (r"\b(clock|time|hour|hours|minute|minutes|wait|late)\b", "clock"),
+    (r"\b(write|wrote|written|letter|letters|pen|note)\b", "pen"),
+    (r"\b(friend|friends|people|meet|meeting|team|group|family)\b", "friends"),
+    (r"\b(coffee|tea|cup|drink)\b", "cup"),
+    (r"\b(lock|locked|key|safe)\b", "lock"),
+    (r"\b(bag|buy|bought|shop|shopping|store)\b", "bag"),
+    (r"\b(idea|think|rule|formula|learn|learning)\b", "idea"),
+    (r"\b(water|rain|raining|river|sea)\b", "water"),
+    (r"\b(calendar|year|years|day|days|date|tomorrow|yesterday|week|month)\b", "calendar"),
+    (r"\b(exam|test|document|form|paper)\b", "document"),
+    (r"\b(chart|graph|grow|growth|increase)\b", "chart"),
+    (r"\b(building|office|company|school|university)\b", "building"),
+    (r"\b(happy|smile|sad|surprised)\b", "smile"),
+]
+
+
+def keyword_icon(text):
+    low = text.lower()
+    for pat, name in KEYWORD_ICONS:
+        if re.search(pat, low):
+            return name
+    return None
+
+
 def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
     """Sahna rejasini renderer spec'iga aylantiradi. Vaqtlar o'qituvchi bergancha olinadi,
     oxirgi sahna audio oxirigacha cho'ziladi. Matn Whisper/LLM'siz, aynan rejadagidek chiqadi."""
@@ -606,34 +638,47 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
             raise ValueError(f"{i + 1}-sahna vaqti noto'g'ri (start={start}, keyingi={nxt})")
         blocks = p.get("blocks", [])
         drawing = []
-        y_line = 0.06  # ekrandagi qator o'rni (dbox ulushida); har qator uchun pastga
+        y_line = 0.03  # ekrandagi qator o'rni (dbox ulushida); har qator uchun pastga
+        last_group = None  # "check" (to'g'ri) yoki "cross" (xato) — guruhlarni chiziq bilan ajratamiz
         for b in blocks[:4]:
             color = b.get("color", "white")
             text_b = str(b.get("text", ""))
             # Boshidagi V/X (yoki ✓/✗) belgisi — vektor ✓/✗ ikonka sifatida chiziladi
             mark = None
-            mm = re.match(r"^\s*(V|✓|✔|X|✗|✘)\s+(.*)$", text_b)
+            mm = re.match(r"^\s*((?:\d+[.)]\s*)?)(V|✓|✔|X|✗|✘)\s+(.*)$", text_b)
             if mm:
-                mark = "check" if mm.group(1) in ("V", "✓", "✔") else "cross"
-                text_b = mm.group(2)
+                mark = "check" if mm.group(2) in ("V", "✓", "✔") else "cross"
+                text_b = mm.group(1) + mm.group(3)  # "1. " raqami saqlanadi
             elif b.get("icon"):
-                mark = str(b["icon"]).strip()  # ixtiyoriy shakl (ICONS dagi nom)
+                mark = str(b["icon"]).strip()  # aniq ko'rsatilgan shakl (ICONS dagi nom)
+            else:
+                mark = keyword_icon(text_b)  # kalit so'zga qarab avtomatik shakl
+            # Xato/to'g'ri guruhlari orasiga chiziq
+            if mark in ("check", "cross"):
+                if last_group in ("check", "cross") and mark != last_group and y_line < 0.9:
+                    y_line += 0.02
+                    drawing.append({"type": "line", "points": [[0.06, round(y_line, 3)], [0.94, round(y_line, 3)]],
+                                    "color": "white"})
+                    y_line += 0.05
+                last_group = mark
             # Uzun matnni ikki qatorga bo'lamiz (so'z chegarasida), shrift katta qoladi
             parts = _split_long(text_b, 26)
             for j, part in enumerate(parts):
+                # CAPS kalit so'zlar (WHO, WHICH, WAS...) sariq va tagiga chiziq bilan ajratiladi
+                part_m = re.sub(r"\b([A-Z]{2,})\b", r"^\1^", part)
                 item = {
                     "type": "label",
-                    "text": part,
+                    "text": part_m,
                     "at": [0.50, round(y_line, 3)],
-                    "size": 0.10,
+                    "size": 0.09,
                     "bold": False,
                     "color": color if color in PLAN_COLORS else "white",
                 }
                 if mark and j == 0:
                     item["mark"] = mark
                 drawing.append(item)
-                y_line += 0.112
-            y_line += 0.02  # bloklar orasida kichik bo'shliq
+                y_line += 0.10
+            y_line += 0.015  # bloklar orasida kichik bo'shliq
         title = str(p.get("title", "")).strip() or f"{i + 1}-sahna"
         # Kalit so'z sarlavhada bo'lishi shart (renderer shu yerdan qidiradi).
         # Berilmagan yoki sarlavhada yo'q bo'lsa — sarlavhadagi eng uzun so'z olinadi.

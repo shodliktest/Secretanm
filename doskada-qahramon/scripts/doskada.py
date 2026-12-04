@@ -630,9 +630,27 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
             problems.append((idx, "xato", "%s chizma maydonidan tashqarida: %s (0..1 bo'lishi kerak)" % (name, p)))
 
     if t in ("label", "number"):
-        txt = normalize_uz(str(d["text"]))
+        raw = normalize_uz(str(d["text"]))
         at = d["at"]
         chk(at, t)
+        # ^so'z^ — sariq (va ostiga chiziladi), ~so'z~ — och ko'k; qolgani rang = color
+        chars, ymarks, in_y, in_b = [], [], False, False
+        for ch in raw:
+            if ch == "^":
+                if in_y:
+                    ymarks[-1][1] = len(chars)
+                else:
+                    ymarks.append([len(chars), None])
+                in_y = not in_y
+                continue
+            if ch == "~":
+                in_b = not in_b
+                continue
+            chars.append((ch, "yellow" if in_y else ("blue" if in_b else color)))
+        for ym in ymarks:
+            if ym[1] is None:
+                ym[1] = len(chars)
+        txt = "".join(c for c, _ in chars)
         size = d.get("size", 0.25 if t == "number" else 0.13) * unit
         size = max(30 * cv.S, size)
         fpath = FONT_BOLD if t == "number" or d.get("bold") else FONT_REG
@@ -654,18 +672,27 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
         yb = cy + (asc - desc) / 2 - asc * 0.1
         if x < dbox[0] - 40 * cv.S or x + ic + gap + wpx > dbox[2] + 40 * cv.S or yb - asc < dbox[1] - 60 * cv.S or yb + desc > dbox[3] + 50 * cv.S:
             problems.append((idx, "xato", "yozuv \"%s\" chizma maydoniga sig'madi — o'lcham yoki joyni o'zgartiring" % txt))
-        if len(txt) > 22:
+        if len(txt) > 22 and t == "label":
             problems.append((idx, "ogohlantirish", "chizmadagi yozuv uzun: \"%s\"" % txt))
-        el = cv.text_line_element([(c, color) for c in txt], tx, yb, size, fpath, kind="label")
-        if not mark:
-            return el
-        if mark not in ICONS:
-            problems.append((idx, "xato", "noma'lum belgi: %s" % mark))
-            return el
-        icx, icy = x + ic / 2, yb - asc * 0.4
-        ipolys = [[(icx + px * ic, icy + py * ic) for px, py in pl] for pl in ICONS[mark] if isinstance(pl, list)]
-        ic_el = cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7)
-        return [ic_el, el]
+        el = cv.text_line_element(chars, tx, yb, size, fpath, kind="label")
+        out = []
+        if mark:
+            if mark not in ICONS:
+                problems.append((idx, "xato", "noma'lum belgi: %s" % mark))
+            else:
+                icx, icy = x + ic / 2, yb - asc * 0.4
+                ipolys = [[(icx + px * ic, icy + py * ic) for px, py in pl] for pl in ICONS[mark] if isinstance(pl, list)]
+                out.append(cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7))
+        out.append(el)
+        # ^sariq^ so'zlar tagiga chiziq (videodagi kabi kalit so'z tagi)
+        uy = yb + size * 0.16
+        for a, b in ymarks:
+            if b <= a:
+                continue
+            x0 = tx + f.getlength(to_display(txt[:a]))
+            x1 = tx + f.getlength(to_display(txt[:b]))
+            out.append(cv.stroke_element([[(x0, uy), (x1, uy)]], "yellow", max(3, int(W * 0.7)), kind="line", seed=seed + 11 + a))
+        return out if len(out) > 1 or mark else el
     polys = []
     if t == "line":
         pts = [amap(p) for p in d["points"]]
