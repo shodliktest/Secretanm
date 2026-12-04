@@ -667,8 +667,9 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
         mark = d.get("mark")
         ic = size * 0.95 if mark else 0.0
         gap = size * 0.35 if mark else 0.0
+        # Belgi/shakl matn OXIRIDA (o'ngda) turadi, videodagidek
         x = cx - (wpx + ic + gap) / 2
-        tx = x + ic + gap
+        tx = x
         yb = cy + (asc - desc) / 2 - asc * 0.1
         if x < dbox[0] - 40 * cv.S or x + ic + gap + wpx > dbox[2] + 40 * cv.S or yb - asc < dbox[1] - 60 * cv.S or yb + desc > dbox[3] + 50 * cv.S:
             problems.append((idx, "xato", "yozuv \"%s\" chizma maydoniga sig'madi — o'lcham yoki joyni o'zgartiring" % txt))
@@ -680,7 +681,7 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
             if mark not in ICONS:
                 problems.append((idx, "xato", "noma'lum belgi: %s" % mark))
             else:
-                icx, icy = x + ic / 2, yb - asc * 0.4
+                icx, icy = tx + wpx + gap + ic / 2, yb - asc * 0.4
                 ipolys = [[(icx + px * ic, icy + py * ic) for px, py in pl] for pl in ICONS[mark] if isinstance(pl, list)]
                 out.append(cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7))
         out.append(el)
