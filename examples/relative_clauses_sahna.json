@@ -49,18 +49,15 @@
       "blocks": [
         {
           "text": "Clause = Ega + Kesim (gap bo'lagi)",
-          "color": "yellow",
-          "icon": "idea"
+          "color": "yellow"
         },
         {
           "text": "Mustaqil (Independent): I stayed home.",
-          "color": "green",
-          "icon": "house"
+          "color": "green"
         },
         {
           "text": "Ergash (Dependent): ...because it was raining.",
-          "color": "cyan",
-          "icon": "phone"
+          "color": "cyan"
         }
       ]
     },
@@ -72,8 +69,7 @@
       "blocks": [
         {
           "text": "Defining (vergulsiz): The student who studies hard...",
-          "color": "green",
-          "icon": "person"
+          "color": "green"
         },
         {
           "text": "Non-defining (vergul bilan, THAT mumkin emas):",
@@ -81,13 +77,11 @@
         },
         {
           "text": "My brother, who lives in London, is a doctor.",
-          "color": "white",
-          "icon": "friends"
+          "color": "white"
         },
         {
           "text": "Egalik (WHOSE): The girl whose phone rang apologized.",
-          "color": "yellow",
-          "icon": "person"
+          "color": "yellow"
         }
       ]
     },
@@ -99,8 +93,7 @@
       "blocks": [
         {
           "text": "Predlog oldinda: The company for which he works...",
-          "color": "yellow",
-          "icon": "pen"
+          "color": "yellow"
         },
         {
           "text": "X 'for who' emas -> V 'for whom'",
@@ -108,13 +101,11 @@
         },
         {
           "text": "Aniq nisbat (V-ing): The man standing at the door...",
-          "color": "green",
-          "icon": "star"
+          "color": "green"
         },
         {
           "text": "Majhul nisbat (V3): The letter written yesterday...",
-          "color": "cyan",
-          "icon": "book"
+          "color": "cyan"
         }
       ]
     },
@@ -126,23 +117,19 @@
       "blocks": [
         {
           "text": "1. Butun fikrga izoh (, which):",
-          "color": "yellow",
-          "icon": "idea"
+          "color": "yellow"
         },
         {
           "text": "He failed the exam, which surprised everyone.",
-          "color": "green",
-          "icon": "star"
+          "color": "green"
         },
         {
           "text": "2. To'ldiruvchi olmosh tushib qolishi:",
-          "color": "cyan",
-          "icon": "document"
+          "color": "cyan"
         },
         {
           "text": "The movie (that) we watched -> The movie we watched",
-          "color": "white",
-          "icon": "pen"
+          "color": "white"
         }
       ]
     },
@@ -154,23 +141,19 @@
       "blocks": [
         {
           "text": "1. My car, ___ I bought last year, is very fast.",
-          "color": "yellow",
-          "icon": "calendar"
+          "color": "yellow"
         },
         {
           "text": "   A) that   B) which",
-          "color": "white",
-          "icon": "pen"
+          "color": "white"
         },
         {
           "text": "2. The person to ___ I spoke was very polite.",
-          "color": "yellow",
-          "icon": "calendar"
+          "color": "yellow"
         },
         {
           "text": "   A) who   B) whom",
-          "color": "white",
-          "icon": "pen"
+          "color": "white"
         }
       ]
     },
@@ -190,8 +173,7 @@
         },
         {
           "text": "@Shodlikai — 2-qism uchun obuna bo'ling!",
-          "color": "cyan",
-          "icon": "smile"
+          "color": "cyan"
         }
       ]
     }
