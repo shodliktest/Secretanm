@@ -593,15 +593,24 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         for k, b in enumerate(blocks[:4]):
             color = b.get("color", "white")
             text_b = str(b.get("text", ""))
+            # Boshidagi V/X (yoki ✓/✗) belgisi — vektor ✓/✗ ikonka sifatida chiziladi
+            mark = None
+            mm = re.match(r"^\s*(V|✓|✔|X|✗|✘)\s+(.*)$", text_b)
+            if mm:
+                mark = "check" if mm.group(1) in ("V", "✓", "✔") else "cross"
+                text_b = mm.group(2)
             # Uzun qatorlar kenglikka sig'sin deb kichikroq o'lcham; qisqalari katta
-            drawing.append({
+            item = {
                 "type": "label",
                 "text": text_b,
                 "at": [0.50, round(0.10 + k * 0.22, 3)],
                 "size": 0.072 if len(text_b) <= 28 else (0.06 if len(text_b) <= 40 else 0.05),
                 "bold": False,
                 "color": color if color in PLAN_COLORS else "white",
-            })
+            }
+            if mark:
+                item["mark"] = mark
+            drawing.append(item)
         title = str(p.get("title", "")).strip() or f"{i + 1}-sahna"
         # Kalit so'z sarlavhada bo'lishi shart (renderer shu yerdan qidiradi).
         # Berilmagan yoki sarlavhada yo'q bo'lsa — sarlavhadagi eng uzun so'z olinadi.

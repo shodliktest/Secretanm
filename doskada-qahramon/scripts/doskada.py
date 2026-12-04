@@ -34,8 +34,8 @@ COLORS = {
     "yellow": (250, 220, 92),
     "blue": (140, 204, 250),
     "cyan": (120, 230, 240),
-    "green": (150, 235, 160),
-    "red": (255, 128, 120),
+    "green": (120, 245, 130),
+    "red": (255, 105, 95),
 }
 ERASE_T = 1.0          # latta bilan o'chirish (s)
 UNDERLINE_T = 0.55     # kalit so'z tagiga chizish (s)
@@ -580,10 +580,11 @@ def build_scene(cv, sc, idx, fmt, problems):
     # chizmalar
     amap, unit = area_map(dbox)
     for k, d in enumerate(sc.get("drawing", [])):
-        el = build_drawing(cv, d, amap, unit, dbox, idx * 100 + k, problems, idx)
-        if el is not None:
-            el.desc = "%d-chizma (%s)" % (k + 1, d.get("name") or d.get("text") or d.get("type"))
-            elements.append(el)
+        res = build_drawing(cv, d, amap, unit, dbox, idx * 100 + k, problems, idx)
+        for el in (res if isinstance(res, list) else [res]):
+            if el is not None:
+                el.desc = "%d-chizma (%s)" % (k + 1, d.get("name") or d.get("text") or d.get("type"))
+                elements.append(el)
     # kalit so'z tagiga chizish
     hl = sc.get("highlight")
     ul = None
@@ -639,14 +640,27 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
         wpx = f.getlength(to_display(txt))
         cx, cy = amap(at)
         asc, desc = f.getmetrics()
-        x = cx - wpx / 2
+        # ✓ / ✗ belgisi (mark): Caveat shriftida yo'q, shuning uchun vektor ikonka sifatida chiziladi
+        mark = d.get("mark")
+        ic = size * 0.95 if mark else 0.0
+        gap = size * 0.35 if mark else 0.0
+        x = cx - (wpx + ic + gap) / 2
+        tx = x + ic + gap
         yb = cy + (asc - desc) / 2 - asc * 0.1
-        if x < dbox[0] - 40 * cv.S or x + wpx > dbox[2] + 40 * cv.S or yb - asc < dbox[1] - 60 * cv.S or yb + desc > dbox[3] + 50 * cv.S:
+        if x < dbox[0] - 40 * cv.S or x + ic + gap + wpx > dbox[2] + 40 * cv.S or yb - asc < dbox[1] - 60 * cv.S or yb + desc > dbox[3] + 50 * cv.S:
             problems.append((idx, "xato", "yozuv \"%s\" chizma maydoniga sig'madi — o'lcham yoki joyni o'zgartiring" % txt))
         if len(txt) > 22:
             problems.append((idx, "ogohlantirish", "chizmadagi yozuv uzun: \"%s\"" % txt))
-        el = cv.text_line_element([(c, color) for c in txt], x, yb, size, fpath, kind="label")
-        return el
+        el = cv.text_line_element([(c, color) for c in txt], tx, yb, size, fpath, kind="label")
+        if not mark:
+            return el
+        if mark not in ICONS:
+            problems.append((idx, "xato", "noma'lum belgi: %s" % mark))
+            return el
+        icx, icy = x + ic / 2, yb - asc * 0.4
+        ipolys = [[(icx + px * ic, icy + py * ic) for px, py in pl] for pl in ICONS[mark] if isinstance(pl, list)]
+        ic_el = cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7)
+        return [ic_el, el]
     polys = []
     if t == "line":
         pts = [amap(p) for p in d["points"]]
