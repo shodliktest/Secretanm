@@ -33,13 +33,24 @@ scene_file = st.file_uploader(
     help="Har bir sahna: start, end, title, blocks (text va color). Namuna: examples/relative_clauses_sahna.py",
 )
 
+scene_code = st.text_area(
+    "yoki JSON kodini shu yerga qo'lda kiriting / joylang",
+    value="",
+    height=220,
+    placeholder='{"title": "...", "scenes": [ {"start": 0.0, "end": 10.0, "title": "...", "blocks": [{"text": "...", "color": "white"}]} ]}',
+    help="Fayl yuklangan bo'lsa, fayl ishlatiladi. Aks holda shu maydondagi kod.",
+)
+
 scene_plan = None
-if scene_file is not None:
-    try:
+try:
+    if scene_file is not None:
         scene_plan = parse_scene_plan(scene_file.getvalue().decode("utf-8"))
+    elif scene_code.strip():
+        scene_plan = parse_scene_plan(scene_code)
+    if scene_plan is not None:
         st.success(f"Ssenariy o'qildi: {len(scene_plan)} ta sahna.")
-    except (ValueError, UnicodeDecodeError) as exc:
-        st.error(f"Ssenariy faylida xato: {exc}")
+except (ValueError, UnicodeDecodeError) as exc:
+    st.error(f"Ssenariyda xato: {exc}")
 
 uploaded = st.file_uploader(
     "2) Audio fayl (.wav, .mp3, .m4a, .ogg, .flac)",
@@ -50,8 +61,8 @@ if uploaded is not None:
     st.audio(uploaded)
 
 ready = uploaded is not None and scene_plan is not None
-if uploaded is not None and scene_file is None:
-    st.info("Davom etish uchun sahna JSON faylini yuklang.")
+if uploaded is not None and scene_plan is None:
+    st.info("Davom etish uchun sahna JSON faylini yuklang yoki kodini kiriting.")
 
 if ready and st.button("🚀 Video yaratish", type="primary", use_container_width=True):
     with tempfile.TemporaryDirectory() as tmp_str:
