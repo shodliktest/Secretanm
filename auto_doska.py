@@ -611,34 +611,42 @@ def _split_long(text, maxw, px):
 
 # Kalit so'z -> shakl (ICONS nomi). Birinchi mos kelgani olinadi.
 KEYWORD_ICONS = [
-    (r"\b(car|cars|drive|driving|taxi|bus)\b", "car"),
-    (r"\b(house|home|rent|apartment)\b", "house"),
+    (r"\b(apple|apples|fruit|food|eat|eating|ate)\b", "apple"),
+    (r"\b(coffee|tea|cup|drink|drinks|drinking)\b", "cup"),
+    (r"\b(money|pay|paid|price|cost|coin|coins|salary|dollar|dollars|cash)\b", "coin"),
+    (r"\b(card|cards|credit)\b", "card"),
+    (r"\b(bank|deposit|loan)\b", "bank"),
+    (r"\b(shop|shops|store|market|shopping)\b", "shop"),
+    (r"\b(bag|buy|bought|purchase)\b", "bag"),
+    (r"\b(water|rain|raining|river|sea|swim|swimming)\b", "water"),
+    (r"\b(car|cars|drive|driving|taxi|bus|train|plane)\b", "car"),
+    (r"\b(house|home|room|apartment|rent)\b", "house"),
+    (r"\b(building|office|company|school|university|hospital)\b", "building"),
     (r"\b(book|books|read|reading|novel|library)\b", "book"),
-    (r"\b(man|woman|student|girl|boy|brother|sister|person|who|whom|whose|he|she)\b", "person"),
-    (r"\b(phone|phones|text|message)\b", "phone"),
-    (r"\b(money|pay|paid|cash|price|cost|bank|card|coin|salary)\b", "money"),
-    (r"\b(clock|time|hour|hours|minute|minutes|wait|late)\b", "clock"),
-    (r"\b(write|wrote|written|letter|letters|pen|note)\b", "pen"),
-    (r"\b(friend|friends|people|meet|meeting|team|group|family)\b", "friends"),
-    (r"\b(coffee|tea|cup|drink)\b", "cup"),
+    (r"\b(write|wrote|written|letter|letters|pen|note|notes)\b", "pen"),
+    (r"\b(exam|test|document|form|paper|report)\b", "document"),
+    (r"\b(phone|phones|call|called|calling|text|message)\b", "phone"),
+    (r"\b(man|woman|student|students|girl|boy|brother|sister|doctor|teacher|person|who|whom|whose|he|she)\b", "person"),
+    (r"\b(friend|friends|people|meet|meeting|team|group|family|together)\b", "friends"),
+    (r"\b(calendar|year|years|day|days|date|tomorrow|yesterday|week|weeks|month|months)\b", "calendar"),
+    (r"\b(clock|time|hour|hours|minute|minutes|wait|late|o'clock)\b", "clock"),
     (r"\b(lock|locked|key|safe)\b", "lock"),
-    (r"\b(bag|buy|bought|shop|shopping|store)\b", "bag"),
-    (r"\b(idea|think|rule|formula|learn|learning)\b", "idea"),
-    (r"\b(water|rain|raining|river|sea)\b", "water"),
-    (r"\b(calendar|year|years|day|days|date|tomorrow|yesterday|week|month)\b", "calendar"),
-    (r"\b(exam|test|document|form|paper)\b", "document"),
+    (r"\b(star|best|great|famous)\b", "star"),
+    (r"\b(happy|smile|sad|love|surprised)\b", "smile"),
+    (r"\b(idea|think|rule|learn|learning|know)\b", "idea"),
     (r"\b(chart|graph|grow|growth|increase)\b", "chart"),
-    (r"\b(building|office|company|school|university)\b", "building"),
-    (r"\b(happy|smile|sad|surprised)\b", "smile"),
 ]
 
 
 def keyword_icon(text):
+    """Gapdagi birinchi mos keladigan ot/kalit so'zga qarab shakl (gapdagi tartib bo'yicha)."""
     low = text.lower()
+    best = None
     for pat, name in KEYWORD_ICONS:
-        if re.search(pat, low):
-            return name
-    return None
+        m = re.search(pat, low)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), name)
+    return best[1] if best else None
 
 
 def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
