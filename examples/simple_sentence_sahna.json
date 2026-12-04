@@ -1,0 +1,20 @@
+[
+  {"start": 0.0, "end": 14.2, "pose": "pose_teach.jpg", "title": "SIMPLE SENTENCE STRUCTURE",
+   "blocks": [{"text": "Ingliz tilida xatosiz gap tuzish qoidasi", "color": "white"}, {"text": "Boshlang'ich darajadan tabiiy nutqqacha", "color": "yellow"}]},
+  {"start": 14.2, "end": 35.8, "pose": "pose_point.jpg", "title": "ENG KENG TARQALGAN XATO",
+   "blocks": [{"text": "X I apple eat / She very smart", "color": "red"}, {"text": "V I eat an apple / She is very smart", "color": "green"}, {"text": "Qoida: Har bir gapda FE'L bo'lishi shart!", "color": "cyan"}]},
+  {"start": 35.8, "end": 57.5, "pose": "pose_teach.jpg", "title": "ASOSIY FORMULA: S + V + O",
+   "blocks": [{"text": "Subject (Ega) + Verb (Fe'l) + Object (To'ldiruvchi)", "color": "yellow"}, {"text": "Ali (S) + reads (V) + books (O)", "color": "green"}, {"text": "Kim? -> Nima qiladi? -> Nimani?", "color": "white"}]},
+  {"start": 57.5, "end": 78.4, "pose": "pose_point.jpg", "title": "FE'LSIZ GAPLARDA: TO BE",
+   "blocks": [{"text": "Harakat fe'li bo'lmasa -> AM / IS / ARE", "color": "cyan"}, {"text": "U talaba -> He is a student.", "color": "green"}, {"text": "Havo issiq -> The weather is hot.", "color": "green"}]},
+  {"start": 78.4, "end": 103.6, "pose": "pose_teach.jpg", "title": "JOY VA VAQT TARTIBI",
+   "blocks": [{"text": "S + V + O + JOY (Place) + VAQT (Time)", "color": "yellow"}, {"text": "V I study English at home every day.", "color": "green"}, {"text": "X I study every day at home English.", "color": "red"}]},
+  {"start": 103.6, "end": 119.5, "pose": "pose_point.jpg", "title": "INKOR VA SO'ROQ GAPLAR",
+   "blocks": [{"text": "Inkor: I do not drink coffee.", "color": "cyan"}, {"text": "So'roq: Do you speak English?", "color": "green"}, {"text": "Yordamchi fe'l egadan oldinga chiqadi", "color": "white"}]},
+  {"start": 119.5, "end": 133.2, "pose": "pose_think.jpg", "title": "EGASIZ GAPLARDA: IT",
+   "blocks": [{"text": "Ingliz tilida egasiz gap bo'lmaydi!", "color": "yellow"}, {"text": "Yomg'ir yog'yapti -> It is raining.", "color": "green"}, {"text": "Sovuq -> It is cold.", "color": "green"}]},
+  {"start": 133.2, "end": 148.5, "pose": "pose_think.jpg", "title": "MINI-TEST!",
+   "blocks": [{"text": "1. Qaysi gap to'g'ri tuzilgan?", "color": "yellow"}, {"text": "   A) She in Tashkent lives   B) She lives in Tashkent", "color": "white"}, {"text": "2. My brother ___ a doctor.", "color": "yellow"}, {"text": "   A) is   B) fe'l kerak emas", "color": "white"}]},
+  {"start": 148.5, "end": 160.2, "pose": "pose_teach.jpg", "title": "TO'G'RI JAVOBLAR!",
+   "blocks": [{"text": "1. V She lives in Tashkent (S + V + Joy)", "color": "green"}, {"text": "2. V is (Fe'lsiz gap bo'lmaydi)", "color": "green"}, {"text": "@Shodlikai — Obuna bo'ling!", "color": "cyan"}]}
+]

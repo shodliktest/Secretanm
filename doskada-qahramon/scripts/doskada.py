@@ -128,8 +128,8 @@ def layout_boxes(fmt, title):
 
 def font_limits(fmt, title):
     if fmt == "16:9":
-        return (150, 70) if title else (112, 58)
-    return (140, 64) if title else (104, 56)
+        return (124, 62) if title else (112, 58)
+    return (112, 60) if title else (104, 56)
 
 
 def catmull(pts, n=10):

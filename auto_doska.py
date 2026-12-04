@@ -577,20 +577,36 @@ def parse_scene_plan(text: str) -> list:
 PLAN_COLORS = {"white", "yellow", "blue", "cyan", "green", "red"}
 
 
-def _split_long(text, limit):
-    """Matnni limit dan uzun bo'lsa, so'z chegarasida ikki qatorga bo'ladi."""
+_CAVEAT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doskada-qahramon", "assets", "fonts", "Caveat-Regular.ttf")
+_FONT_CACHE = {}
+
+
+def _text_px(text, px):
+    """Matnning piksel kengligi (renderer bilan bir xil Caveat shrifti)."""
+    try:
+        from PIL import ImageFont
+        key = int(px)
+        if key not in _FONT_CACHE:
+            _FONT_CACHE[key] = ImageFont.truetype(_CAVEAT, key)
+        return _FONT_CACHE[key].getlength(text)
+    except Exception:
+        return len(text) * 0.36 * px  # shrift yo'q bo'lsa taxminiy hisob
+
+
+def _split_long(text, maxw, px):
+    """Matn berilgan kenglikka sig'masa, so'z chegarasida ikki qatorga bo'ladi.
+    Sig'sa — bo'lmaydi."""
     text = text.strip()
-    if len(text) <= limit:
+    if _text_px(text, px) <= maxw:
         return [text]
     words = text.split(" ")
-    best, cut = None, 1
-    acc = ""
-    for i, w in enumerate(words[:-1]):
-        acc = (acc + " " + w).strip()
-        diff = abs(len(acc) - len(text) / 2)
-        if best is None or diff < best:
-            best, cut = diff, i + 1
-    return [" ".join(words[:cut]), " ".join(words[cut:])]
+    cuts = []
+    for i in range(1, len(words)):
+        a, b = " ".join(words[:i]), " ".join(words[i:])
+        cuts.append((abs(len(a) - len(b)), a, b, _text_px(a, px) <= maxw and _text_px(b, px) <= maxw))
+    ok = [c for c in cuts if c[3]]
+    best = min(ok or cuts, key=lambda c: c[0])
+    return [best[1], best[2]]
 
 
 # Kalit so'z -> shakl (ICONS nomi). Birinchi mos kelgani olinadi.
@@ -640,19 +656,22 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         drawing = []
         y_line = 0.03  # ekrandagi qator o'rni (dbox ulushida); har qator uchun pastga
         last_group = None  # "check" (to'g'ri) yoki "cross" (xato) — guruhlarni chiziq bilan ajratamiz
+        SIZE = 0.09
+        size_px = SIZE * 940  # chizma maydonining qisqa tomoni (renderer bilan bir xil)
         for b in blocks[:4]:
             color = b.get("color", "white")
             text_b = str(b.get("text", ""))
-            # Boshidagi V/X (yoki ✓/✗) belgisi — vektor ✓/✗ ikonka sifatida chiziladi
-            mark = None
+            # Boshidagi V/X (yoki ✓/✗) belgisi — gap BOSHIDA chiziladi
+            mark, side = None, "end"
             mm = re.match(r"^\s*((?:\d+[.)]\s*)?)(V|✓|✔|X|✗|✘)\s+(.*)$", text_b)
             if mm:
                 mark = "check" if mm.group(2) in ("V", "✓", "✔") else "cross"
+                side = "start"
                 text_b = mm.group(1) + mm.group(3)  # "1. " raqami saqlanadi
             elif b.get("icon"):
-                mark = str(b["icon"]).strip()  # aniq ko'rsatilgan shakl (ICONS dagi nom)
-            else:
-                mark = keyword_icon(text_b)  # kalit so'zga qarab avtomatik shakl
+                mark = str(b["icon"]).strip()  # aniq ko'rsatilgan shakl — gap OXIRIDA
+            elif color != "yellow" and not re.search(r"\+|->|=|Qoida|Kim\?", text_b):
+                mark = keyword_icon(text_b)  # kalit so'zga qarab shakl — gap OXIRIDA
             # Xato/to'g'ri guruhlari orasiga chiziq
             if mark in ("check", "cross"):
                 if last_group in ("check", "cross") and mark != last_group and y_line < 0.9:
@@ -661,20 +680,31 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
                                     "color": "white"})
                     y_line += 0.05
                 last_group = mark
-            # Uzun matnni ikki qatorga bo'lamiz (so'z chegarasida), shrift katta qoladi
-            parts = _split_long(text_b, 26)
+            # Matn kengligi: shakl uchun joy qoldiriladi; faqat sig'masa ikkiga bo'linadi
+            # Avval bitta qatorga sig'dirishga urinamiz (shrift biroz kichrayadi), sig'masa ikkiga bo'lamiz
+            chosen = None
+            for cand in (0.09, 0.085, 0.08, 0.075, 0.07):
+                cpx = cand * 940
+                cmaxw = 880 - (cpx * 1.3 if mark else 0)
+                if _text_px(text_b, cpx) <= cmaxw:
+                    chosen = (cand, cpx, cmaxw)
+                    break
+            if chosen is None:
+                chosen = (SIZE, size_px, 880 - (size_px * 1.3 if mark else 0))
+            blk_size, blk_px, maxw = chosen
+            parts = _split_long(text_b, maxw, blk_px)
             for j, part in enumerate(parts):
                 # CAPS kalit so'zlar (WHO, WHICH, WAS...) sariq va tagiga chiziq bilan ajratiladi
-                part_m = re.sub(r"\b([A-Z]{2,})\b", r"^\1^", part)
+                part_m = re.sub(r"(?<![\w'ʻʼ])([A-Z]{2,})(?![\w'ʻʼ])", r"^\1^", part)
                 item = {
                     "type": "label",
                     "text": part_m,
                     "at": [0.50, round(y_line, 3)],
-                    "size": 0.09,
+                    "size": blk_size,
                     "bold": False,
                     "color": color if color in PLAN_COLORS else "white",
                 }
-                if mark and j == 0:
+                if mark and ((side == "start" and j == 0) or (side == "end" and j == len(parts) - 1)):
                     item["mark"] = mark
                 drawing.append(item)
                 y_line += 0.10
