@@ -592,11 +592,13 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         drawing = []
         for k, b in enumerate(blocks[:4]):
             color = b.get("color", "white")
+            text_b = str(b.get("text", ""))
+            # Uzun qatorlar kenglikka sig'sin deb kichikroq o'lcham; qisqalari katta
             drawing.append({
                 "type": "label",
-                "text": str(b.get("text", "")),
-                "at": [0.50, round(0.36 + k * 0.13, 3)],
-                "size": 0.062,
+                "text": text_b,
+                "at": [0.50, round(0.10 + k * 0.22, 3)],
+                "size": 0.072 if len(text_b) <= 28 else (0.06 if len(text_b) <= 40 else 0.05),
                 "bold": False,
                 "color": color if color in PLAN_COLORS else "white",
             })

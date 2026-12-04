@@ -118,8 +118,8 @@ def layout_boxes(fmt, title):
             draw = (130, 360, W - 130, 1015)
     else:
         if title:
-            text = (70, 220, W - 70, 740)
-            draw = (70, 780, W - 70, 1620)
+            text = (70, 110, W - 70, 580)
+            draw = (70, 620, W - 70, 1640)
         else:
             text = (60, 100, W - 60, 390)
             draw = (60, 420, W - 60, 1620)
