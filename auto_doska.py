@@ -577,6 +577,22 @@ def parse_scene_plan(text: str) -> list:
 PLAN_COLORS = {"white", "yellow", "blue", "cyan", "green", "red"}
 
 
+def _split_long(text, limit):
+    """Matnni limit dan uzun bo'lsa, so'z chegarasida ikki qatorga bo'ladi."""
+    text = text.strip()
+    if len(text) <= limit:
+        return [text]
+    words = text.split(" ")
+    best, cut = None, 1
+    acc = ""
+    for i, w in enumerate(words[:-1]):
+        acc = (acc + " " + w).strip()
+        diff = abs(len(acc) - len(text) / 2)
+        if best is None or diff < best:
+            best, cut = diff, i + 1
+    return [" ".join(words[:cut]), " ".join(words[cut:])]
+
+
 def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
     """Sahna rejasini renderer spec'iga aylantiradi. Vaqtlar o'qituvchi bergancha olinadi,
     oxirgi sahna audio oxirigacha cho'ziladi. Matn Whisper/LLM'siz, aynan rejadagidek chiqadi."""
@@ -590,7 +606,8 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
             raise ValueError(f"{i + 1}-sahna vaqti noto'g'ri (start={start}, keyingi={nxt})")
         blocks = p.get("blocks", [])
         drawing = []
-        for k, b in enumerate(blocks[:4]):
+        y_line = 0.06  # ekrandagi qator o'rni (dbox ulushida); har qator uchun pastga
+        for b in blocks[:4]:
             color = b.get("color", "white")
             text_b = str(b.get("text", ""))
             # Boshidagi V/X (yoki ✓/✗) belgisi — vektor ✓/✗ ikonka sifatida chiziladi
@@ -599,18 +616,24 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
             if mm:
                 mark = "check" if mm.group(1) in ("V", "✓", "✔") else "cross"
                 text_b = mm.group(2)
-            # Uzun qatorlar kenglikka sig'sin deb kichikroq o'lcham; qisqalari katta
-            item = {
-                "type": "label",
-                "text": text_b,
-                "at": [0.50, round(0.10 + k * 0.22, 3)],
-                "size": 0.072 if len(text_b) <= 28 else (0.06 if len(text_b) <= 40 else 0.05),
-                "bold": False,
-                "color": color if color in PLAN_COLORS else "white",
-            }
-            if mark:
-                item["mark"] = mark
-            drawing.append(item)
+            elif b.get("icon"):
+                mark = str(b["icon"]).strip()  # ixtiyoriy shakl (ICONS dagi nom)
+            # Uzun matnni ikki qatorga bo'lamiz (so'z chegarasida), shrift katta qoladi
+            parts = _split_long(text_b, 26)
+            for j, part in enumerate(parts):
+                item = {
+                    "type": "label",
+                    "text": part,
+                    "at": [0.50, round(y_line, 3)],
+                    "size": 0.10,
+                    "bold": False,
+                    "color": color if color in PLAN_COLORS else "white",
+                }
+                if mark and j == 0:
+                    item["mark"] = mark
+                drawing.append(item)
+                y_line += 0.112
+            y_line += 0.02  # bloklar orasida kichik bo'shliq
         title = str(p.get("title", "")).strip() or f"{i + 1}-sahna"
         # Kalit so'z sarlavhada bo'lishi shart (renderer shu yerdan qidiradi).
         # Berilmagan yoki sarlavhada yo'q bo'lsa — sarlavhadagi eng uzun so'z olinadi.

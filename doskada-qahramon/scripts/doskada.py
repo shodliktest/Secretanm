@@ -636,6 +636,11 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
         size = d.get("size", 0.25 if t == "number" else 0.13) * unit
         size = max(30 * cv.S, size)
         fpath = FONT_BOLD if t == "number" or d.get("bold") else FONT_REG
+        # Matn chizma kengligiga sig'sin deb o'lchamni kamaytiramiz (belgi uchun joy ham hisobga olinadi)
+        maxw = (dbox[2] - dbox[0]) - 60 * cv.S
+        mark_ = d.get("mark")
+        while size > 0.045 * unit and font(fpath, int(size)).getlength(to_display(txt)) + (size * 1.3 if mark_ else 0) > maxw:
+            size -= 2 * cv.S
         f = font(fpath, size)
         wpx = f.getlength(to_display(txt))
         cx, cy = amap(at)
