@@ -1,16 +1,53 @@
 # Doskada Qahramon — Streamlit
 
-Audio fayldan avtomatik ravishda 9:16 formatda boʻr animatsiyali dars videosi yasaydigan Streamlit ilovasi.
+Audio va o'qituvchi sahna ssenariysi (JSON) asosida 9:16 formatda bo'r animatsiyali dars videosi yasaydigan Streamlit ilovasi.
 
-## Bepul Groq API ulash va avto-rotatsiya (`GROQ_API_1` .. `GROQ_API_10`)
-1. [console.groq.com](https://console.groq.com) dan bepul API kalit(lar) oling.
-2. Streamlit Cloud da **App settings → Secrets** (TOML) boʻlimiga 1 tadan 10 tagacha kalit qoʻshishingiz mumkin — birortasi limitga urilsa, tizim avtomatik keyingisiga oʻtadi:
-   ```toml
-   GROQ_API_1 = "gsk_..."
-   GROQ_API_2 = "gsk_..."
-   # ... GROQ_API_10 gacha
-   ```
+## Qanday ishlaydi
+1. **Sahna JSON** yuklanadi — har bir sahna: `start`, `end`, `title`, `blocks` (`text` va `color`).
+2. **Audio** yuklanadi.
+3. Dastur sahnalarni audio vaqtlariga qo'yadi, doska animatsiyasini render qiladi, ovozni ustiga qo'shadi va outro qo'shadi.
 
-## Streamlit Community Cloud ga ulash
-1. Ushbu papkadagi barcha fayllarni GitHub repozitoriyangiz ildiziga yuklang.
-2. [share.streamlit.io](https://share.streamlit.io) da **New app** → repozitoriy va branch ni tanlab, **Main file path** ga `app.py` kiriting va **Deploy** qiling.
+Ssenariy o'qituvchi tomonidan tayyorlanadi, shuning uchun ekrandagi har bir so'z tekshirilgan bo'ladi. Groq API bu rejimda **talab qilinmaydi**.
+
+## Sahna fayli formati
+```json
+{
+  "title": "Relative Clauses: 1-qism",
+  "scenes": [
+    {
+      "start": 0.0,
+      "end": 15.8,
+      "title": "CLAUSES: 1-QISM",
+      "blocks": [
+        {"text": "Ergash gaplar va Relative Clauses", "color": "white"},
+        {"text": "B1 dan C2 darajagacha", "color": "yellow"}
+      ]
+    }
+  ]
+}
+```
+- `start`/`end` — sekundda, audio vaqti. Sahnalar bir-biriga tutashishi kerak (keyingi sahna `start` = oldingi `end`).
+- `title` — sahna sarlavhasi (katta matn). Kalit so'z sarlavhadan avtomatik tanlanadi.
+- `blocks` — 1 dan 4 tagacha qator. `color`: `white`, `yellow`, `blue`, `cyan`, `green`, `red`.
+- Namunalar: `examples/relative_clauses_sahna.json` va `examples/relative_clauses_sahna.py`.
+- Python ro'yxati (`scenes_data = [...]`) ham qabul qilinadi, lekin kod bajarilmaydi.
+
+## Ishga tushirish (Streamlit)
+- `app.py` ni asosiy fayl sifatida tanlang.
+- Sahna JSON va audioni yuklang, **Video yaratish** tugmasini bosing.
+
+## CLI
+```bash
+python auto_doska.py dars.wav --plan examples/relative_clauses_sahna.json
+```
+Natija foydalanuvchi Desktop papkasiga `<nom>_tayyor.mp4` sifatida yoziladi.
+
+## Ochiq narsalar
+- Pose rasmlari (`doskada-qahramon/assets/poses`) hali ulanmagan. Ular `compose_qahramon.py` da alohida bosqich sifatida bor.
+- Groq Whisper/LLM ilovadan olib tashlandi, lekin `auto_doska.py` da kod qolgan (CLI'da `--plan` bo'lmasa ishlatilishi mumkin).
+
+## Papkalar
+- `app.py` — Streamlit ilovasi
+- `auto_doska.py` — ssenariy o'qish, vaqt moslash va render boshqaruvi
+- `doskada-qahramon/` — render skriptlari, shriftlar va rasmlar
+- `examples/` — namuna ssenariylar

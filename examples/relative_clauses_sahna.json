@@ -1,0 +1,181 @@
+{
+  "title": "Relative Clauses: 1-qism (B1 -> C2)",
+  "scenes": [
+    {
+      "start": 0.0,
+      "end": 15.8,
+      "pose": "pose_teach.jpg",
+      "title": "CLAUSES: 1-QISM (B1 -> C2)",
+      "blocks": [
+        {
+          "text": "Ergash gaplar va Relative Clauses",
+          "color": "white"
+        },
+        {
+          "text": "B1 dan C2 darajagacha barcha qoidalar",
+          "color": "yellow"
+        }
+      ]
+    },
+    {
+      "start": 15.8,
+      "end": 34.4,
+      "pose": "pose_point.jpg",
+      "title": "B1: ENG KENG TARQALGAN XATO",
+      "blocks": [
+        {
+          "text": "X The man which called you / The book who...",
+          "color": "red"
+        },
+        {
+          "text": "V Odamlar -> WHO | Narsa/hayvon -> WHICH / THAT",
+          "color": "cyan"
+        },
+        {
+          "text": "V The man who called you.",
+          "color": "green"
+        },
+        {
+          "text": "V The book which is on the table.",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "start": 34.4,
+      "end": 50.6,
+      "pose": "pose_teach.jpg",
+      "title": "B1: ASOSIY FORMULA (CLAUSE NIMA?)",
+      "blocks": [
+        {
+          "text": "Clause = Ega + Kesim (gap bo'lagi)",
+          "color": "yellow"
+        },
+        {
+          "text": "Mustaqil (Independent): I stayed home.",
+          "color": "green"
+        },
+        {
+          "text": "Ergash (Dependent): ...because it was raining.",
+          "color": "cyan"
+        }
+      ]
+    },
+    {
+      "start": 50.6,
+      "end": 83.2,
+      "pose": "pose_point.jpg",
+      "title": "B2: DEFINING VA NON-DEFINING",
+      "blocks": [
+        {
+          "text": "Defining (vergulsiz): The student who studies hard...",
+          "color": "green"
+        },
+        {
+          "text": "Non-defining (vergul bilan, THAT mumkin emas):",
+          "color": "red"
+        },
+        {
+          "text": "My brother, who lives in London, is a doctor.",
+          "color": "white"
+        },
+        {
+          "text": "Egalik (WHOSE): The girl whose phone rang apologized.",
+          "color": "yellow"
+        }
+      ]
+    },
+    {
+      "start": 83.2,
+      "end": 110.2,
+      "pose": "pose_think.jpg",
+      "title": "C1: PREDLOG VA SIFATDOSH QISQARTMA",
+      "blocks": [
+        {
+          "text": "Predlog oldinda: The company for which he works...",
+          "color": "yellow"
+        },
+        {
+          "text": "X 'for who' emas -> V 'for whom'",
+          "color": "red"
+        },
+        {
+          "text": "Aniq nisbat (V-ing): The man standing at the door...",
+          "color": "green"
+        },
+        {
+          "text": "Majhul nisbat (V3): The letter written yesterday...",
+          "color": "cyan"
+        }
+      ]
+    },
+    {
+      "start": 110.2,
+      "end": 134.8,
+      "pose": "pose_point.jpg",
+      "title": "C2: BUTUN GAPGA IZOH VA OMISSION",
+      "blocks": [
+        {
+          "text": "1. Butun fikrga izoh (, which):",
+          "color": "yellow"
+        },
+        {
+          "text": "He failed the exam, which surprised everyone.",
+          "color": "green"
+        },
+        {
+          "text": "2. To'ldiruvchi olmosh tushib qolishi:",
+          "color": "cyan"
+        },
+        {
+          "text": "The movie (that) we watched -> The movie we watched",
+          "color": "white"
+        }
+      ]
+    },
+    {
+      "start": 134.8,
+      "end": 149.4,
+      "pose": "pose_think.jpg",
+      "title": "MINI-TEST!",
+      "blocks": [
+        {
+          "text": "1. My car, ___ I bought last year, is very fast.",
+          "color": "yellow"
+        },
+        {
+          "text": "   A) that   B) which",
+          "color": "white"
+        },
+        {
+          "text": "2. The person to ___ I spoke was very polite.",
+          "color": "yellow"
+        },
+        {
+          "text": "   A) who   B) whom",
+          "color": "white"
+        }
+      ]
+    },
+    {
+      "start": 149.4,
+      "end": 162.5,
+      "pose": "pose_teach.jpg",
+      "title": "TO'G'RI JAVOBLAR!",
+      "blocks": [
+        {
+          "text": "1. V which (Verguldan keyin 'that' ishlatilmaydi)",
+          "color": "green"
+        },
+        {
+          "text": "2. V whom ('to' predlogidan keyin 'whom' keladi)",
+          "color": "green"
+        },
+        {
+          "text": "@Shodlikai — 2-qism uchun obuna bo'ling!",
+          "color": "cyan"
+        }
+      ]
+    }
+  ]
+}
