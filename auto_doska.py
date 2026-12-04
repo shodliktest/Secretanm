@@ -434,6 +434,103 @@ def collect_groq_keys(explicit_keys: str = "", extra_dict=None) -> list[str]:
     return keys
 
 
+# ---------- O'qituvchi uslubidagi avtomatik ssenariy (audio -> sahna JSON) ----------
+
+TEACHER_SYS = (
+    "Siz ingliz tili o'qituvchisi va dars videosi ssenariysi muallifisiz. "
+    "Kiritilgan audio transkripsiya segmentlari (i: indeks, start, end, text) asosida ekran uchun sahnalar yozing. "
+    "Ekranga FAQAT o'quvchi uchun kerakli narsalarni kiriting: 1) to'g'ri ingliz misollari, "
+    "2) grammatik struktura va formulalar, 3) tipik xatolar (X) va to'g'risi (V), 4) mini-test savollari va javoblari. "
+    "Umumiy kirish, nazariy izoh, xayrlashuv va takror gaplarni kiritmang — ular o'tkazib yuboriladi (tegilmagan segmentlar). "
+    "Transkripsiyadagi noto'g'ri yozilgan so'zlarni kontekstga qarab to'g'rilang (masalan, 'cawablar' -> 'javoblar'). "
+    "Faqat lotin harflari va ASCII belgilar ishlating. "
+    "Har bir sahna: title (5 so'zgacha), blocks (1 dan 4 tagacha, har biri 60 belgigacha), "
+    "color: white (sarlavha), yellow (struktura/qoida), cyan (misol), red (xato), green (to'g'ri javob). "
+    "Javobni FAQAT shu JSON ko'rinishida qaytaring: "
+    "{\"scenes\": [{\"from\": 0, \"to\": 1, \"title\": \"...\", \"blocks\": [{\"text\": \"...\", \"color\": \"cyan\"}]}]} "
+    "from/to — segment indekslari (to >= from), sahnalar tartib bilan, bir-biriga o'tmasin."
+)
+
+
+def _groq_chat_json(api_key: str, sys_msg: str, user_payload) -> dict:
+    """Groq chat: modellar ro'yxati bo'yicha, 404 bo'lsa keyingi modelga o'tadi. JSON obyekt qaytaradi."""
+    import requests
+    resp = None
+    for model in GROQ_LLM_MODELS:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "response_format": {"type": "json_object"},
+                "temperature": 0.2,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+                ],
+            },
+            timeout=90,
+        )
+        if resp.status_code == 404:
+            continue
+        resp.raise_for_status()
+        break
+    else:
+        resp.raise_for_status()
+    return json.loads(resp.json()["choices"][0]["message"]["content"])
+
+
+def build_teacher_plan(llm_json: dict, grouped: list, total_dur: float) -> list:
+    """LLM javobini tekshirib, plan_to_spec uchun sahnalar ro'yxatini tuzadi.
+    Vaqtlar faqat segment chegaralaridan olinadi; noto'g'ri yozuvlar tashlab yuboriladi."""
+    colors = {"white", "yellow", "blue", "cyan", "green", "red"}
+    raw = llm_json.get("scenes", []) if isinstance(llm_json, dict) else []
+    plan = []
+    n = len(grouped)
+    for sc in raw:
+        try:
+            i, j = int(sc["from"]), int(sc["to"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (0 <= i <= j < n):
+            continue
+        blocks = []
+        for b in (sc.get("blocks") or [])[:4]:
+            txt = clean_words(str(b.get("text", "")))[:60]
+            col = str(b.get("color", "white")).lower()
+            if txt:
+                blocks.append({"text": txt, "color": col if col in colors else "white"})
+        title = clean_words(str(sc.get("title", "")))
+        if not blocks or not title:
+            continue
+        plan.append({
+            "start": float(grouped[i]["start"]),
+            "end": float(grouped[j]["end"]),
+            "title": " ".join(title.split()[:5]),
+            "blocks": blocks,
+        })
+    plan.sort(key=lambda p: p["start"])
+    if not plan:
+        return []
+    plan[0]["start"] = 0.0
+    # Ustma-ust tushgan sahnalarni tuzatish: keyingi sahna oldingisining tugashidan boshlansin
+    for k in range(1, len(plan)):
+        if plan[k]["start"] < plan[k - 1]["end"]:
+            plan[k]["start"] = plan[k - 1]["end"]
+    for p in plan:
+        p["end"] = min(p["end"], total_dur)
+    return [p for p in plan if p["end"] - p["start"] > 0.5]
+
+
+def generate_teacher_plan(grouped: list, api_key: str, total_dur: float) -> list:
+    payload = [{"i": k, "start": g["start"], "end": g["end"], "text": g["text"]} for k, g in enumerate(grouped)]
+    llm_json = _groq_chat_json(api_key, TEACHER_SYS, payload)
+    plan = build_teacher_plan(llm_json, grouped, total_dur)
+    if not plan:
+        raise RuntimeError("LLM yaroqli sahna qaytarmadi")
+    return plan
+
+
 def _run_with_key_rotation(keys: list[str], fn, log):
     last_err = None
     for idx, key in enumerate(keys, 1):
@@ -621,7 +718,24 @@ def _process_audio_core(
         else:
             grouped = group_raw_segments(segments, total_dur)
 
-        spec = build_scenes_json(grouped, slug.replace("_", " ").title(), total_dur)
+        title = slug.replace("_", " ").title()
+        teacher_plan = None
+        if keys:
+            try:
+                ordered = [active_key] + [k for k in keys if k != active_key] if active_key else keys
+                log("[2/5] Groq o'qituvchi rejimi: audio asosida sahna ssenariysi yozilmoqda...")
+                teacher_plan, _ = _run_with_key_rotation(
+                    ordered, lambda k: generate_teacher_plan(grouped, k, total_dur), log
+                )
+                log(f"[2/5] Ssenariy tayyor: {len(teacher_plan)} ta sahna (LLM).")
+            except Exception as exc:
+                log(f"Avtomatik ssenariy yozilmadi ({exc}), standart ssenariy ishlatiladi.")
+        if teacher_plan:
+            spec = plan_to_spec(teacher_plan, total_dur, title)
+            spec["_plan"] = teacher_plan  # o'qituvchi tahrir qilishi uchun (renderer uni e'tiborsiz qoldiradi)
+            use_llm = False
+        else:
+            spec = build_scenes_json(grouped, title, total_dur)
     if keys and use_llm:
         ordered_keys = [active_key] + [k for k in keys if k != active_key] if active_key else keys
         try:

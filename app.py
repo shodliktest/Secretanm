@@ -6,7 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from auto_doska import parse_scene_plan, process_audio
+from auto_doska import collect_groq_keys, parse_scene_plan, process_audio
 
 st.set_page_config(
     page_title="Doskada Qahramon — Audio dan Video",
@@ -20,8 +20,23 @@ st.caption(
     "audio vaqtlariga moslab 9:16 formatda boʻr animatsiyali dars sifatida tayyorlanadi."
 )
 
+secret_keys = []
+try:
+    secret_keys = collect_groq_keys(extra_dict=st.secrets)
+except Exception:
+    secret_keys = collect_groq_keys()
+
 with st.sidebar:
     st.header("Sozlamalar")
+    if secret_keys:
+        st.success(f"Secrets / Env dan {len(secret_keys)} ta Groq API kaliti topildi.")
+    groq_input = st.text_area(
+        "Groq API kalit(lar)i (JSON bo'lmasa kerak)",
+        value="",
+        height=80,
+        placeholder="gsk_...\ngsk_...",
+        help="JSON berilmasa, audio Groq orqali matnga o'giriladi va ssenariy avtomatik yoziladi.",
+    )
     sfx_percent = st.slider("Doska va boʻr tovushi (%)", min_value=0, max_value=100, value=10, step=5)
     crf = st.slider("Video siqish (CRF)", min_value=20, max_value=30, value=26,
                     help="Kichik raqam = yuqori sifat va kattaroq fayl.")
@@ -52,6 +67,8 @@ try:
 except (ValueError, UnicodeDecodeError) as exc:
     st.error(f"Ssenariyda xato: {exc}")
 
+all_keys = collect_groq_keys(groq_input, extra_dict=st.secrets if secret_keys else None)
+
 uploaded = st.file_uploader(
     "2) Audio fayl (.wav, .mp3, .m4a, .ogg, .flac)",
     type=["wav", "mp3", "m4a", "ogg", "flac"],
@@ -60,9 +77,12 @@ uploaded = st.file_uploader(
 if uploaded is not None:
     st.audio(uploaded)
 
-ready = uploaded is not None and scene_plan is not None
+ready = uploaded is not None and (scene_plan is not None or bool(all_keys))
 if uploaded is not None and scene_plan is None:
-    st.info("Davom etish uchun sahna JSON faylini yuklang yoki kodini kiriting.")
+    if all_keys:
+        st.info("JSON berilmadi: ssenariy audiodan Groq orqali avtomatik yoziladi.")
+    else:
+        st.warning("JSON berilmagan. Audiodan ssenariy yozish uchun Groq API kalitini kiriting (chap panel).")
 
 if ready and st.button("🚀 Video yaratish", type="primary", use_container_width=True):
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -90,6 +110,7 @@ if ready and st.button("🚀 Video yaratish", type="primary", use_container_widt
                     add_outro=add_outro,
                     progress_cb=on_progress,
                     scene_plan=scene_plan,
+                    groq_api_keys=all_keys,
                 )
         except (RuntimeError, ValueError) as exc:
             # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
@@ -108,8 +129,20 @@ if ready and st.button("🚀 Video yaratish", type="primary", use_container_widt
             use_container_width=True,
         )
 
-        with st.expander("Ishlatilgan ssenariy (sahnalar.json)"):
-            st.code(json.dumps(spec, ensure_ascii=False, indent=2), language="json")
+        plan_out = spec.get("_plan")
+        if plan_out:
+            plan_json = json.dumps({"title": spec.get("topic", ""), "scenes": plan_out}, ensure_ascii=False, indent=2)
+            st.download_button(
+                label="📝 Ssenariyni JSON sifatida yuklab olish (tahrir uchun)",
+                data=plan_json.encode("utf-8"),
+                file_name="sahna_reja.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+            with st.expander("Avtomatik yozilgan ssenariy"):
+                st.code(plan_json, language="json")
+        with st.expander("Render ssenariysi (sahnalar.json)"):
+            st.code(json.dumps({k: v for k, v in spec.items() if k != "_plan"}, ensure_ascii=False, indent=2), language="json")
 
         # Video baytlarini va ssenariyni xotiradan bo'shatish
         del video_bytes, spec, final_mp4
