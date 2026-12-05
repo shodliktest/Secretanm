@@ -77,12 +77,12 @@ uploaded = st.file_uploader(
 if uploaded is not None:
     st.audio(uploaded)
 
-ready = uploaded is not None and (scene_plan is not None or bool(all_keys))
+ready = uploaded is not None
 if uploaded is not None and scene_plan is None:
     if all_keys:
-        st.info("JSON berilmadi: ssenariy audiodan Groq orqali avtomatik yoziladi.")
+        st.info("JSON berilmadi: audio lokal Whisper (base) bilan tahlil qilinadi va ssenariy avtomatik yoziladi.")
     else:
-        st.warning("JSON berilmagan. Audiodan ssenariy yozish uchun Groq API kalitini kiriting (chap panel).")
+        st.warning("JSON berilmagan. Ssenariyni AI yozishi uchun Groq API kalitini kiriting (chap panel); kalitsiz audio faqat matnga aylantiriladi.")
 
 if ready and st.button("🚀 Video yaratish", type="primary", use_container_width=True):
     with tempfile.TemporaryDirectory() as tmp_str:
