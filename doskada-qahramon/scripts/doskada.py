@@ -684,8 +684,15 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
             else:
                 icx = (x + ic / 2) if left_mark else (tx + wpx + gap + ic / 2)
                 icy = yb - asc * 0.4
-                ipolys = [[(icx + px * ic, icy + py * ic) for px, py in pl] for pl in ICONS[mark] if isinstance(pl, list)]
-                out.append(cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7))
+                ipolys = []
+                for pl in ICONS[mark]:
+                    sm = False
+                    if isinstance(pl, dict):
+                        sm, pl = pl.get("smooth"), pl["pts"]
+                    pts = [(icx + px * ic, icy + py * ic) for px, py in pl]
+                    ipolys.append(catmull(pts) if sm else pts)
+                if ipolys:
+                    out.append(cv.stroke_element(ipolys, color, max(3, int(W * 0.8)), kind="line", seed=seed + 7))
         out.append(el)
         # ^sariq^ so'zlar tagiga chiziq (videodagi kabi kalit so'z tagi)
         uy = yb + size * 0.16

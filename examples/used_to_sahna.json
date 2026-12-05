@@ -1,0 +1,165 @@
+{
+  "title": "USED TO",
+  "scenes": [
+    {
+      "start": 0.0,
+      "end": 16.4,
+      "pose": "pose_teach.jpg",
+      "title": "USED TO / BE USED TO / GET USED TO",
+      "blocks": [
+        {
+          "text": "B1 dan C1 darajagacha mantiqiy formula",
+          "color": "white"
+        },
+        {
+          "text": "Uchta tuzilmani butunlay farqlaymiz",
+          "color": "yellow"
+        }
+      ]
+    },
+    {
+      "start": 16.4,
+      "end": 35.8,
+      "pose": "pose_point.jpg",
+      "title": "ENG KENG TARQALGAN XATO",
+      "blocks": [
+        {
+          "text": "X I am used to wake up early",
+          "color": "red"
+        },
+        {
+          "text": "X I used to waking up early",
+          "color": "red"
+        },
+        {
+          "text": "Ko'nikma va o'tmishdagi odat formulasi boshqa!",
+          "color": "cyan"
+        }
+      ]
+    },
+    {
+      "start": 35.8,
+      "end": 69.5,
+      "pose": "pose_teach.jpg",
+      "title": "1. USED TO / USED TO BE (O'TMISH)",
+      "blocks": [
+        {
+          "text": "Harakat: I used to play football (V1)",
+          "color": "green"
+        },
+        {
+          "text": "Holat: He used to be shy",
+          "color": "green"
+        },
+        {
+          "text": "So'roq/Inkor ('d' tushadi): Did you use to smoke?",
+          "color": "cyan"
+        }
+      ]
+    },
+    {
+      "start": 69.5,
+      "end": 89.2,
+      "pose": "pose_point.jpg",
+      "title": "2. BE USED TO (KO'NIKIB QOLGAN)",
+      "blocks": [
+        {
+          "text": "Formula: am/is/are used to + V-ing / Noun",
+          "color": "yellow"
+        },
+        {
+          "text": "V I am used to waking up early.",
+          "color": "green"
+        },
+        {
+          "text": "V She is used to the cold weather.",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "start": 89.2,
+      "end": 104.8,
+      "pose": "pose_teach.jpg",
+      "title": "3. GET USED TO (KO'NIKISH JARAYONI)",
+      "blocks": [
+        {
+          "text": "Formula: get used to + V-ing / Noun",
+          "color": "yellow"
+        },
+        {
+          "text": "V You will get used to driving on the left.",
+          "color": "green"
+        },
+        {
+          "text": "O'rganish va moslashish jarayonini bildiradi",
+          "color": "cyan"
+        }
+      ]
+    },
+    {
+      "start": 104.8,
+      "end": 125.4,
+      "pose": "pose_think.jpg",
+      "title": "C1 FARQ: USED TO vs WOULD",
+      "blocks": [
+        {
+          "text": "Harakat: We would walk by the river.",
+          "color": "green"
+        },
+        {
+          "text": "X I would live in Tashkent (Holat fe'li)",
+          "color": "red"
+        },
+        {
+          "text": "V I used to live in Tashkent",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "start": 125.4,
+      "end": 143.0,
+      "pose": "pose_think.jpg",
+      "title": "MINI-TEST!",
+      "blocks": [
+        {
+          "text": "1. I am used to ___ spicy food.",
+          "color": "yellow"
+        },
+        {
+          "text": "   A) eat   B) eating",
+          "color": "white"
+        },
+        {
+          "text": "2. Qaysi gap to'g'ri?",
+          "color": "yellow"
+        },
+        {
+          "text": "   A) There used to be a park here   B) There would be...",
+          "color": "white"
+        }
+      ]
+    },
+    {
+      "start": 143.0,
+      "end": 157.8,
+      "pose": "pose_teach.jpg",
+      "title": "TO'G'RI JAVOBLAR!",
+      "blocks": [
+        {
+          "text": "1. V eating ('am used to' dan keyin V-ing)",
+          "color": "green"
+        },
+        {
+          "text": "2. V There used to be (holat bilan 'would' yo'q)",
+          "color": "green"
+        },
+        {
+          "text": "@SHodlikai — Obuna bo'ling!",
+          "color": "cyan"
+        }
+      ]
+    }
+  ]
+}
