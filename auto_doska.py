@@ -815,19 +815,9 @@ def _process_audio_core(
     else:
         sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
 
-        active_key = keys[0] if keys else ""
-        if keys:
-            log(f"[1/5] Groq Whisper orqali audio tahlil qilinmoqda ({total_dur} s, {len(keys)} ta kalit mavjud)...")
-            try:
-                (segments, words), active_key = _run_with_key_rotation(
-                    keys, lambda k: transcribe_groq_raw(str(audio_path), k, language=language), log
-                )
-            except Exception as exc:
-                log(f"Barcha Groq kalitlari ishlamadi ({exc}), lokal modelga o'tilmoqda...")
-                segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
-        else:
-            log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
-            segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
+        # Transkripsiya doim lokal faster-whisper (standart model: base) orqali; Groq faqat ssenariy LLM uchun
+        log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
+        segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
 
         if sentences:
             grouped = align_script(sentences, words, segments, total_dur)
