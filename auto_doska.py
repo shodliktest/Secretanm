@@ -683,10 +683,10 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
             # Xato/to'g'ri guruhlari orasiga chiziq
             if mark in ("check", "cross"):
                 if last_group in ("check", "cross") and mark != last_group and y_line < 0.9:
-                    y_line += 0.02
+                    y_line += 0.03
                     drawing.append({"type": "line", "points": [[0.06, round(y_line, 3)], [0.94, round(y_line, 3)]],
                                     "color": "white"})
-                    y_line += 0.05
+                    y_line += 0.11  # chiziqdan keyin to'g'ri gap uchun joy
                 last_group = mark
             # Matn kengligi: shakl uchun joy qoldiriladi; faqat sig'masa ikkiga bo'linadi
             # Avval bitta qatorga sig'dirishga urinamiz (shrift biroz kichrayadi), sig'masa ikkiga bo'lamiz
