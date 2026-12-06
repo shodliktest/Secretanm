@@ -617,6 +617,52 @@ def build_scene(cv, sc, idx, fmt, problems):
     return elements, ul
 
 
+def build_image(cv, d, amap, dbox, seed, problems, idx):
+    """Rangli rasm elementi (Pixabay yoki qo'lda yuklangan fayl). Bo'r kabi chap-o'ngga ochiladi.
+    Fayl topilmasa, rasm shunchaki o'tkazib yuboriladi (video baribir chiqadi)."""
+    path = d.get("file")
+    if not path or not os.path.exists(path):
+        problems.append((idx, "ogohlantirish", "rasm topilmadi, o'tkazib yuborildi: %s" % (d.get("name") or path)))
+        return None
+    try:
+        im = Image.open(path).convert("RGBA")
+    except Exception as exc:
+        problems.append((idx, "ogohlantirish", "rasmni o'qib bo'lmadi (%s): %s" % (d.get("name"), exc)))
+        return None
+    dx0, dy0, dx1, dy1 = dbox
+    h = float(d.get("h", 0.2)) * (dy1 - dy0)
+    w = im.width * h / max(im.height, 1)
+    maxw = (dx1 - dx0) * float(d.get("maxw", 0.5))
+    if w > maxw:
+        w = maxw
+        h = im.height * w / max(im.width, 1)
+    w, h = max(8, int(w)), max(8, int(h))
+    im = im.resize((w, h), Image.LANCZOS)
+    cx, cy = amap(d.get("at", [0.8, 0.9]))
+    x0, y0 = int(cx - w / 2), int(cy - h / 2)
+    X0, Y0 = max(0, x0), max(0, y0)
+    X1, Y1 = min(cv.W, x0 + w), min(cv.H, y0 + h)
+    if X1 <= X0 or Y1 <= Y0:
+        problems.append((idx, "ogohlantirish", "rasm kadrdan tashqarida: %s" % d.get("name")))
+        return None
+    arr = np.asarray(im, np.float32) / 255.0
+    arr = arr[Y0 - y0:Y1 - y0, X0 - x0:X1 - x0]
+    alpha = arr[..., 3]
+    rgb = arr[..., :3]
+    rng = np.random.default_rng(seed)
+    xs = np.linspace(0, 1, arr.shape[1], dtype=np.float32)[None, :]
+    noise = rng.random(arr.shape[:2]).astype(np.float32)
+    R = np.clip(0.8 * xs + 0.2 * noise, 0, 1).astype(np.float32)
+    A = alpha.astype(np.float32)
+    C = A[..., None] * rgb
+    bbox = (X0, Y0, X1, Y1)
+
+    def tip(p):
+        return (X0 + min(max(p, 0), 1) * (X1 - X0), (Y0 + Y1) / 2)
+
+    return Element("image", bbox, A, C, R, tip, "image", 1.0, soft=0.05)
+
+
 def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
     t = d.get("type")
     color = d.get("color", "white")
@@ -628,6 +674,9 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
     def chk(p, name="nuqta"):
         if not (-0.02 <= p[0] <= 1.02 and -0.02 <= p[1] <= 1.02):
             problems.append((idx, "xato", "%s chizma maydonidan tashqarida: %s (0..1 bo'lishi kerak)" % (name, p)))
+
+    if t == "image":
+        return build_image(cv, d, amap, dbox, seed, problems, idx)
 
     if t in ("label", "number"):
         raw = normalize_uz(str(d["text"]))
@@ -811,6 +860,8 @@ def plan_durations(spec, needs=None):
 
 
 def want_time(el):
+    if el.kind == "image":
+        return 1.6
     if el.kind == "write":
         return max(0.5, len(el.text) / 15.0)
     if el.kind == "label":

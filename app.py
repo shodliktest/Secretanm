@@ -1,5 +1,6 @@
 import gc
 import json
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -26,8 +27,19 @@ try:
 except Exception:
     secret_keys = collect_groq_keys()
 
+pixabay_key = ""
+try:
+    pixabay_key = str(st.secrets.get("PIXABAY_API_KEY", "") or "")
+except Exception:
+    pixabay_key = ""
+pixabay_key = pixabay_key or os.environ.get("PIXABAY_API_KEY", "")
+
 with st.sidebar:
     st.header("Sozlamalar")
+    if pixabay_key:
+        st.success("Pixabay kaliti topildi: rasmlar avtomatik yuklanadi.")
+    else:
+        st.info("Pixabay kaliti yo'q: rasmlar o'tkazib yuboriladi (Secrets'ga PIXABAY_API_KEY qo'shing).")
     if secret_keys:
         st.success(f"Secrets / Env dan {len(secret_keys)} ta Groq API kaliti topildi.")
     groq_input = st.text_area(
@@ -111,6 +123,7 @@ if ready and st.button("🚀 Video yaratish", type="primary", use_container_widt
                     progress_cb=on_progress,
                     scene_plan=scene_plan,
                     groq_api_keys=all_keys,
+                    pixabay_key=pixabay_key,
                 )
         except (RuntimeError, ValueError) as exc:
             # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz

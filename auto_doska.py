@@ -649,6 +649,65 @@ def keyword_icon(text):
     return best[1] if best else None
 
 
+PIXABAY_URL = "https://pixabay.com/api/"
+
+
+def fetch_pixabay_image(query: str, api_key: str, out_dir: Path):
+    """Pixabay'dan kalit so'z bo'yicha rasm yuklaydi. Topilmasa yoki xato bo'lsa None."""
+    import requests
+    from PIL import Image
+    try:
+        resp = requests.get(PIXABAY_URL, params={
+            "key": api_key, "q": query, "image_type": "photo", "safesearch": "true",
+            "per_page": 5, "min_width": 300, "order": "popular",
+        }, timeout=15)
+        resp.raise_for_status()
+        hits = resp.json().get("hits") or []
+        url = next((h.get("webformatURL") for h in hits if h.get("webformatURL")), None)
+        if not url:
+            return None
+        img_resp = requests.get(url, timeout=20)
+        img_resp.raise_for_status()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^\w-]+", "_", query.lower()).strip("_") or "image"
+        path = out_dir / f"{safe}.jpg"
+        path.write_bytes(img_resp.content)
+        with Image.open(path) as im:
+            im.verify()
+        return path
+    except Exception:
+        return None
+
+
+def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
+    """Spec'dagi 'image' elementlariga haqiqiy rasm yo'lini (file) qo'yadi.
+    Kalit yo'q yoki rasm topilmasa, element olib tashlanadi — video rasmsiz chiqadi."""
+    items = [d for sc in spec.get("scenes", []) for d in sc.get("drawing", []) if d.get("type") == "image"]
+    if not items:
+        return
+    if not api_key:
+        log("[2/5] Pixabay kaliti yo'q: rasmlar o'tkazib yuboriladi (video rasmsiz chiqadi).")
+    cache = {}
+    for sc in spec.get("scenes", []):
+        keep = []
+        for d in sc.get("drawing", []):
+            if d.get("type") != "image":
+                keep.append(d)
+                continue
+            name = str(d.get("name", "")).strip()
+            path = None
+            if api_key and name:
+                if name not in cache:
+                    cache[name] = fetch_pixabay_image(name, api_key, out_dir)
+                path = cache[name]
+            if path is None:
+                log(f"[2/5] Rasm topilmadi, o'tkazib yuborildi: {name or '?'}")
+                continue
+            d["file"] = str(path)
+            keep.append(d)
+        sc["drawing"] = keep
+
+
 def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
     """Sahna rejasini renderer spec'iga aylantiradi. Vaqtlar o'qituvchi bergancha olinadi,
     oxirgi sahna audio oxirigacha cho'ziladi. Matn Whisper/LLM'siz, aynan rejadagidek chiqadi."""
@@ -724,6 +783,10 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         if not hl or hl.lower() not in title.lower():
             toks = re.findall(r"[^\W\d_][\w'ʻʼ-]*", title)
             hl = max(toks, key=len) if toks else ""
+        img_kw = str(p.get("image", "") or "").strip()
+        if img_kw:
+            # Rasm sahna OXIRIDA, o'ng pastki burchakda (avatar chap pastda) — chiziqlardan keyin chiqadi
+            drawing.append({"type": "image", "name": img_kw, "at": [0.78, 0.90], "h": 0.26, "maxw": 0.46})
         sc = {
             "duration": dur,
             "text": title,
@@ -780,6 +843,7 @@ def _process_audio_core(
     language: str = "uz",
     script_text: str | None = None,
     scene_plan: list | None = None,
+    pixabay_key: str | None = None,
 ):
     """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
 
@@ -853,6 +917,7 @@ def _process_audio_core(
         except Exception as exc:
             log(f"Groq bezak o'tkazib yuborildi ({exc}), standart ssenariy ishlatiladi.")
 
+    resolve_images(spec, work_dir / "images", pixabay_key or os.environ.get("PIXABAY_API_KEY", ""), log)
     json_path = work_dir / "sahnalar.json"
     json_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"[2/5] Ssenariy tayyor: {len(spec['scenes'])} sahna.")
