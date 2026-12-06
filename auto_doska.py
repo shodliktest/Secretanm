@@ -482,8 +482,10 @@ TEACHER_SYS = (
     "Faqat lotin harflari va ASCII belgilar ishlating. "
     "Har bir sahna: title (5 so'zgacha), blocks (1 dan 4 tagacha, har biri 60 belgigacha), "
     "color: white (sarlavha), yellow (struktura/qoida), cyan (misol), red (xato), green (to'g'ri javob). "
-    "image: sahna mavzusini ko'rsatadigan ingliz tilidagi 1-3 so'zli rasm qidiruv so'zi "
-    "(masalan 'boy', 'school bus', 'coffee cup'); mos rasm bo'lmasa bo'sh qoldiring. "
+    "image: shu sahnadagi aniq ot va harakatni ko'rsatadigan ingliz tilidagi 2-4 so'zli rasm qidiruv iborasi "
+    "(sahna matnidagi so'zlarga mos bo'lsin, masalan 'woman running to school', 'stack of books', 'apple on table'). "
+    "Olmoshdan (he/she/they) emas, aynan sahnadagi ot yoki fe'ldan yozing. Har sahnada turlicha va takrorlanmasin; "
+    "mos bo'lmasa bo'sh qoldiring. "
     "Javobni FAQAT shu JSON ko'rinishida qaytaring: "
     "{\"scenes\": [{\"from\": 0, \"to\": 1, \"title\": \"...\", \"image\": \"...\", \"blocks\": [{\"text\": \"...\", \"color\": \"cyan\"}]}]} "
     "from/to — segment indekslari (to >= from), sahnalar tartib bilan, bir-biriga o'tmasin."
@@ -720,6 +722,27 @@ IMAGE_KEYWORDS = [
     (r"\b(city|town|street)\b", "city"),
     (r"\b(sun|sunny|weather|rain|rainy)\b", "sun"),
 ]
+# Harakatlar (fe'llar): ot bilan birga qidiruvga qo'shiladi (masalan "boy talking", "walking shopping")
+IMAGE_ACTIONS = [
+    (r"\b(say|says|said|tell|tells|told|talk|talks|talked|speak|speaks|spoke|ask|asked)\b", "talking"),
+    (r"\b(run|runs|running|ran)\b", "running"),
+    (r"\b(eat|eats|eating|ate|eaten)\b", "eating"),
+    (r"\b(drink|drinks|drinking|drank)\b", "drinking"),
+    (r"\b(read|reads|reading)\b", "reading"),
+    (r"\b(write|writes|writing|wrote)\b", "writing"),
+    (r"\b(study|studies|studying|learn|learns|learning|learned)\b", "studying"),
+    (r"\b(go|goes|going|went|walk|walks|walking|walked)\b", "walking"),
+    (r"\b(buy|buys|buying|bought|shop|shops|shopping)\b", "shopping"),
+    (r"\b(drive|drives|driving|drove)\b", "driving"),
+    (r"\b(play|plays|playing|played)\b", "playing"),
+    (r"\b(cook|cooks|cooking|cooked)\b", "cooking"),
+    (r"\b(sleep|sleeps|sleeping|slept)\b", "sleeping"),
+    (r"\b(see|sees|seeing|saw|look|looks|looking|watch|watching)\b", "looking"),
+    (r"\b(think|thinks|thinking|thought|know|knows|knew)\b", "thinking"),
+    (r"\b(listen|listens|listening|hear|hears|heard)\b", "listening"),
+    (r"\b(work|works|working|worked)\b", "working"),
+]
+
 # Olmoshlar: faqat otli kalit so'z topilmasa ishlatiladi (masalan "We went to the shop" -> shop, emas we)
 IMAGE_PRONOUNS = [
     (r"\b(he|him|his|man|boy|male|father|brother)\b", "boy"),
@@ -728,19 +751,24 @@ IMAGE_PRONOUNS = [
 ]
 
 
+def _first_match(low: str, table):
+    best = None
+    for pat, name in table:
+        m = re.search(pat, low)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), name)
+    return best[1] if best else None
+
+
 def image_query_for(text: str):
-    """Matndagi birinchi mos kalit so'z bo'yicha Pixabay qidiruv so'zi (yoki None).
-    Avval otlar qidiriladi, topilmasa olmoshlar (he/she/we...)."""
+    """Sahna matnidan Pixabay qidiruv iborasi: ot (yoki olmosh-odam) + harakat.
+    Masalan: "He said me" -> "boy talking"; "We went to the shop" -> "walking shopping"; "Apples" -> "apple"."""
     low = (text or "").lower()
-    for table in (IMAGE_KEYWORDS, IMAGE_PRONOUNS):
-        best = None
-        for pat, name in table:
-            m = re.search(pat, low)
-            if m and (best is None or m.start() < best[0]):
-                best = (m.start(), name)
-        if best:
-            return best[1]
-    return None
+    noun = _first_match(low, IMAGE_KEYWORDS) or _first_match(low, IMAGE_PRONOUNS)
+    action = _first_match(low, IMAGE_ACTIONS)
+    if noun and action and action not in noun:
+        return f"{noun} {action}"
+    return noun or action
 
 
 def _knock_out_background(im):
@@ -752,33 +780,41 @@ def _knock_out_background(im):
     return im
 
 
-def fetch_pixabay_image(query: str, api_key: str, out_dir: Path, log=print):
+def fetch_pixabay_image(query: str, api_key: str, out_dir: Path, log=print, used: set | None = None, index: int = 0):
     """Pixabay'dan 3D/multfilm uslubidagi rasm yuklaydi (fonsiz PNG).
     Tartib: '3d <so'z>' (illustratsiya) -> '<so'z>' (illustratsiya) -> '<so'z>' (foto).
+    used: shu videoda ishlatilgan rasm URL'lari — takrorlanmasligi uchun avval ishlatilmaganini tanlaydi.
     Topilmasa yoki xato bo'lsa None (xato sababi log'ga yoziladi)."""
     import io
     import requests
     from PIL import Image
+    used = used if used is not None else set()
     try:
-        url = None
+        first_url = None
+        chosen = None
         for term, itype in ((f"3d {query}", "illustration"), (query, "illustration"), (query, "photo")):
             resp = requests.get(PIXABAY_URL, params={
                 "key": api_key, "q": term, "image_type": itype, "safesearch": "true",
-                "per_page": 5, "min_width": 300, "order": "popular",
+                "per_page": 20, "min_width": 300, "order": "popular",
             }, timeout=15)
             resp.raise_for_status()
-            hits = resp.json().get("hits") or []
-            url = next((h.get("webformatURL") for h in hits if h.get("webformatURL")), None)
-            if url:
+            urls = [h.get("webformatURL") for h in (resp.json().get("hits") or []) if h.get("webformatURL")]
+            if urls and first_url is None:
+                first_url = urls[0]
+            fresh = [u for u in urls if u not in used]
+            if fresh:
+                chosen = fresh[0]
                 break
+        url = chosen or first_url
         if not url:
             return None
+        used.add(url)
         img_resp = requests.get(url, timeout=20)
         img_resp.raise_for_status()
         im = _knock_out_background(Image.open(io.BytesIO(img_resp.content)).convert("RGBA"))
         out_dir.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^\w-]+", "_", query.lower()).strip("_") or "image"
-        path = out_dir / f"{safe}.png"
+        path = out_dir / f"{index:02d}_{safe}.png"
         im.save(path)
         return path
     except Exception as exc:
@@ -789,7 +825,8 @@ def fetch_pixabay_image(query: str, api_key: str, out_dir: Path, log=print):
 def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
     """Spec'dagi 'image' elementlariga haqiqiy rasm yo'lini (file) qo'yadi.
     Rasm topilmasa element olib tashlanadi; 'fallback' (asl shakl) bo'lsa o'rniga qo'yiladi."""
-    cache = {}
+    used = set()  # bir videoda bir xil rasm ikki marta chiqmasin
+    counter = 0
     for sc in spec.get("scenes", []):
         keep = []
         for d in sc.get("drawing", []):
@@ -799,9 +836,8 @@ def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
             name = str(d.get("name", "")).strip()
             path = None
             if api_key and name:
-                if name not in cache:
-                    cache[name] = fetch_pixabay_image(name, api_key, out_dir, log)
-                path = cache[name]
+                counter += 1
+                path = fetch_pixabay_image(name, api_key, out_dir, log, used=used, index=counter)
             if path is None:
                 log(f"[2/5] Rasm topilmadi, o'tkazib yuborildi: {name or '?'}")
                 if d.get("fallback"):
