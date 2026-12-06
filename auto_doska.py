@@ -482,7 +482,8 @@ TEACHER_SYS = (
     "Faqat lotin harflari va ASCII belgilar ishlating. "
     "Har bir sahna: title (5 so'zgacha), blocks (1 dan 4 tagacha, har biri 60 belgigacha), "
     "color: white (sarlavha), yellow (struktura/qoida), cyan (misol), red (xato), green (to'g'ri javob). "
-    "image: shu sahnadagi aniq ot va harakatni ko'rsatadigan ingliz tilidagi 2-4 so'zli rasm qidiruv iborasi "
+    "image: sahna sarlavhasi (title) va matniga mos ingliz tilidagi 2-4 so'zli rasm qidiruv iborasi "
+    "(quiz/test sarlavhasi bo'lsa 'quiz test', savol bo'lsa 'thinking person question mark') "
     "(sahna matnidagi so'zlarga mos bo'lsin, masalan 'woman running to school', 'stack of books', 'apple on table'). "
     "Olmoshdan (he/she/they) emas, aynan sahnadagi ot yoki fe'ldan yozing. Har sahnada turlicha va takrorlanmasin; "
     "mos bo'lmasa bo'sh qoldiring. "
@@ -751,6 +752,18 @@ IMAGE_PRONOUNS = [
 ]
 
 
+# Sahna SARLAVHASI bo'yicha rasm turi (birinchi o'rinda). Masalan "Quiz" -> test rasmi,
+# savol gaplari ("?") -> o'ylayotgan odam, "Qoida" -> qoida kitobi.
+TITLE_IMAGES = [
+    (r"\b(test|tests|quiz|savol|savollar|mashq|mashqlar|exercise|exercises|question|questions|javob|javoblar|answer|answers)\b",
+     "quiz test question"),
+    (r"\b(qoida|qoidalar|rule|rules|formula|grammar|struktura|tuzilishi|structure)\b", "grammar rules book"),
+    (r"\b(xato|xatolar|mistake|mistakes|wrong|error|errors|noto'g'ri|notogri)\b", "wrong mistake cross"),
+    (r"\b(to'g'ri|togri|correct|right|tog'ri)\b", "correct answer check mark"),
+    (r"\b(misol|misollar|example|examples|namuna|namunalar)\b", "student writing"),
+]
+
+
 def _first_match(low: str, table):
     best = None
     for pat, name in table:
@@ -758,6 +771,17 @@ def _first_match(low: str, table):
         if m and (best is None or m.start() < best[0]):
             best = (m.start(), name)
     return best[1] if best else None
+
+
+def title_image_query(title: str, text: str = ""):
+    """Sahna sarlavhasi (yoki matnidagi savol belgisi) bo'yicha rasm turi. Topilmasa None."""
+    low_t = (title or "").lower()
+    cat = _first_match(low_t, TITLE_IMAGES)
+    if cat:
+        return cat
+    if "?" in (text or ""):
+        return "thinking person question mark"
+    return _first_match((text or "").lower(), TITLE_IMAGES)
 
 
 def image_query_for(text: str):
@@ -859,7 +883,9 @@ def apply_images(spec: dict, enabled: bool):
         sc["drawing"] = drawing
         if not enabled:
             continue
-        name = hint or image_query_for(str(sc.get("voice", "")))
+        title = re.sub(r"[\^~]", "", str(sc.get("text", "") or ""))  # sarlavha (^ ~ belgilarisiz)
+        voice = str(sc.get("voice", "") or "")
+        name = title_image_query(title, voice) or hint or image_query_for(voice)
         if not name:
             continue
         top_icon = next(
