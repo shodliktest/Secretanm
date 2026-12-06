@@ -53,6 +53,8 @@ Natija foydalanuvchi Desktop papkasiga `<nom>_tayyor.mp4` sifatida yoziladi.
 - `examples/` — namuna ssenariylar
 
 ## Rasmlar (Pixabay)
-- Sahna JSON'da `"image": "apple"` (ingliz tilidagi kalit so'z) yozilsa, shu sahnaning oxirida rangli rasm chiqadi.
-- Rasm Pixabay'dan olinadi. Streamlit **Secrets**'ga `PIXABAY_API_KEY = "..."` qo'shing (bepul kalit: pixabay.com/api/docs).
-- Kalit yo'q yoki rasm topilmasa, rasm o'tkazib yuboriladi va video rasmsiz chiqadi.
+- Ikki tugma: **"Rasmli video (3D, Pixabay)"** va **"Rasmsiz video"**. Rasmli rejimda har sahnaga bitta 3D/multfilm uslubidagi rasm chiqadi (sahna matni ostida; auto rejimda yuqoridagi shakl o'rniga).
+- Rasm nomi: Groq o'qituvchi rejasi yozgan `image` (ingliz tilida), yoki JSON'dagi `"image": "apple"`, yoki sahna matnidagi kalit so'z (boy, car, book, shop...).
+- Pixabay qidiruvi: avval `3d <so'z>` (illustratsiya), keyin `<so'z>` (illustratsiya), keyin foto. Rasmning chetidagi bir xil rangli fon shaffof qilinadi.
+- Streamlit **Secrets**'ga `PIXABAY_API_KEY = "..."` qo'shing (bepul kalit: pixabay.com/api/docs). Kalit yo'q bo'lsa "Rasmli video" xabar beradi; "Rasmsiz video" ishlayveradi.
+- Rasm topilmasa, auto rejimda shakl o'z joyida qoladi, boshqa sahnalarda rasm o'tkazib yuboriladi.

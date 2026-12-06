@@ -482,8 +482,10 @@ TEACHER_SYS = (
     "Faqat lotin harflari va ASCII belgilar ishlating. "
     "Har bir sahna: title (5 so'zgacha), blocks (1 dan 4 tagacha, har biri 60 belgigacha), "
     "color: white (sarlavha), yellow (struktura/qoida), cyan (misol), red (xato), green (to'g'ri javob). "
+    "image: sahna mavzusini ko'rsatadigan ingliz tilidagi 1-3 so'zli rasm qidiruv so'zi "
+    "(masalan 'boy', 'school bus', 'coffee cup'); mos rasm bo'lmasa bo'sh qoldiring. "
     "Javobni FAQAT shu JSON ko'rinishida qaytaring: "
-    "{\"scenes\": [{\"from\": 0, \"to\": 1, \"title\": \"...\", \"blocks\": [{\"text\": \"...\", \"color\": \"cyan\"}]}]} "
+    "{\"scenes\": [{\"from\": 0, \"to\": 1, \"title\": \"...\", \"image\": \"...\", \"blocks\": [{\"text\": \"...\", \"color\": \"cyan\"}]}]} "
     "from/to — segment indekslari (to >= from), sahnalar tartib bilan, bir-biriga o'tmasin."
 )
 
@@ -516,6 +518,12 @@ def _groq_chat_json(api_key: str, sys_msg: str, user_payload) -> dict:
     return json.loads(resp.json()["choices"][0]["message"]["content"])
 
 
+def _clean_image_query(s) -> str:
+    """Rasm qidiruv so'zini tozalaydi: faqat ingliz harflari, 3 so'zgacha, kichik harflarda."""
+    s = re.sub(r"[^A-Za-z ]+", " ", str(s or "")).strip()
+    return " ".join(s.split()[:3]).lower()
+
+
 def build_teacher_plan(llm_json: dict, grouped: list, total_dur: float) -> list:
     """LLM javobini tekshirib, plan_to_spec uchun sahnalar ro'yxatini tuzadi.
     Vaqtlar faqat segment chegaralaridan olinadi; noto'g'ri yozuvlar tashlab yuboriladi."""
@@ -544,6 +552,7 @@ def build_teacher_plan(llm_json: dict, grouped: list, total_dur: float) -> list:
             "end": float(grouped[j]["end"]),
             "title": " ".join(title.split()[:5]),
             "blocks": blocks,
+            "image": _clean_image_query(sc.get("image")),
         })
     plan.sort(key=lambda p: p["start"])
     if not plan:
@@ -687,42 +696,99 @@ def keyword_icon(text):
 
 PIXABAY_URL = "https://pixabay.com/api/"
 
+# Rasm qidiruvi uchun: sahna matnidagi kalit so'z -> Pixabay'da ingliz tilidagi so'z.
+# Eng birinchi uchragan so'z tanlanadi (keyword_icon kabi). Mos kelmasa sahnada rasm bo'lmaydi.
+IMAGE_KEYWORDS = [
+    (r"\b(car|cars|drive|driver|driving)\b", "car"),
+    (r"\b(house|home|room|kitchen)\b", "house"),
+    (r"\b(book|books|read|reading|study|studying)\b", "book"),
+    (r"\b(school|class|lesson|teacher)\b", "school"),
+    (r"\b(phone|phones|telephone|mobile|call|calls)\b", "phone"),
+    (r"\b(apple|apples|fruit|fruits)\b", "apple"),
+    (r"\b(water|juice|drink|drinks)\b", "glass of water"),
+    (r"\b(coffee|tea|cup)\b", "coffee cup"),
+    (r"\b(money|coin|coins|price|prices|cost|pay|paid)\b", "coins"),
+    (r"\b(bank|card|cards)\b", "bank"),
+    (r"\b(shop|shops|store|market|buy|bought|shopping)\b", "shopping"),
+    (r"\b(dog|dogs|cat|cats|animal|animals|pet|pets)\b", "dog"),
+    (r"\b(food|eat|ate|eating|dinner|lunch|breakfast)\b", "food"),
+    (r"\b(clock|time|watch)\b", "clock"),
+    (r"\b(office|work|job|working)\b", "office"),
+    (r"\b(computer|laptop|internet)\b", "laptop"),
+    (r"\b(music|song|songs|sing|singing)\b", "music"),
+    (r"\b(tree|trees|garden|park)\b", "tree"),
+    (r"\b(city|town|street)\b", "city"),
+    (r"\b(sun|sunny|weather|rain|rainy)\b", "sun"),
+]
+# Olmoshlar: faqat otli kalit so'z topilmasa ishlatiladi (masalan "We went to the shop" -> shop, emas we)
+IMAGE_PRONOUNS = [
+    (r"\b(he|him|his|man|boy|male|father|brother)\b", "boy"),
+    (r"\b(she|her|woman|girl|female|mother|sister)\b", "girl"),
+    (r"\b(they|we|people|friends|family|team)\b", "friends"),
+]
 
-def fetch_pixabay_image(query: str, api_key: str, out_dir: Path):
-    """Pixabay'dan kalit so'z bo'yicha rasm yuklaydi. Topilmasa yoki xato bo'lsa None."""
+
+def image_query_for(text: str):
+    """Matndagi birinchi mos kalit so'z bo'yicha Pixabay qidiruv so'zi (yoki None).
+    Avval otlar qidiriladi, topilmasa olmoshlar (he/she/we...)."""
+    low = (text or "").lower()
+    for table in (IMAGE_KEYWORDS, IMAGE_PRONOUNS):
+        best = None
+        for pat, name in table:
+            m = re.search(pat, low)
+            if m and (best is None or m.start() < best[0]):
+                best = (m.start(), name)
+        if best:
+            return best[1]
+    return None
+
+
+def _knock_out_background(im):
+    """Rasm chetidagi bir xil rangli fonni shaffof qiladi (doska ustida oq quti chiqmasligi uchun)."""
+    from PIL import ImageDraw
+    w, h = im.size
+    for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        ImageDraw.floodfill(im, xy, (0, 0, 0, 0), thresh=48)
+    return im
+
+
+def fetch_pixabay_image(query: str, api_key: str, out_dir: Path, log=print):
+    """Pixabay'dan 3D/multfilm uslubidagi rasm yuklaydi (fonsiz PNG).
+    Tartib: '3d <so'z>' (illustratsiya) -> '<so'z>' (illustratsiya) -> '<so'z>' (foto).
+    Topilmasa yoki xato bo'lsa None (xato sababi log'ga yoziladi)."""
+    import io
     import requests
     from PIL import Image
     try:
-        resp = requests.get(PIXABAY_URL, params={
-            "key": api_key, "q": query, "image_type": "photo", "safesearch": "true",
-            "per_page": 5, "min_width": 300, "order": "popular",
-        }, timeout=15)
-        resp.raise_for_status()
-        hits = resp.json().get("hits") or []
-        url = next((h.get("webformatURL") for h in hits if h.get("webformatURL")), None)
+        url = None
+        for term, itype in ((f"3d {query}", "illustration"), (query, "illustration"), (query, "photo")):
+            resp = requests.get(PIXABAY_URL, params={
+                "key": api_key, "q": term, "image_type": itype, "safesearch": "true",
+                "per_page": 5, "min_width": 300, "order": "popular",
+            }, timeout=15)
+            resp.raise_for_status()
+            hits = resp.json().get("hits") or []
+            url = next((h.get("webformatURL") for h in hits if h.get("webformatURL")), None)
+            if url:
+                break
         if not url:
             return None
         img_resp = requests.get(url, timeout=20)
         img_resp.raise_for_status()
+        im = _knock_out_background(Image.open(io.BytesIO(img_resp.content)).convert("RGBA"))
         out_dir.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^\w-]+", "_", query.lower()).strip("_") or "image"
-        path = out_dir / f"{safe}.jpg"
-        path.write_bytes(img_resp.content)
-        with Image.open(path) as im:
-            im.verify()
+        path = out_dir / f"{safe}.png"
+        im.save(path)
         return path
-    except Exception:
+    except Exception as exc:
+        log(f"[2/5] Pixabay '{query}' xatosi: {type(exc).__name__}: {exc}")
         return None
 
 
 def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
     """Spec'dagi 'image' elementlariga haqiqiy rasm yo'lini (file) qo'yadi.
-    Kalit yo'q yoki rasm topilmasa, element olib tashlanadi — video rasmsiz chiqadi."""
-    items = [d for sc in spec.get("scenes", []) for d in sc.get("drawing", []) if d.get("type") == "image"]
-    if not items:
-        return
-    if not api_key:
-        log("[2/5] Pixabay kaliti yo'q: rasmlar o'tkazib yuboriladi (video rasmsiz chiqadi).")
+    Rasm topilmasa element olib tashlanadi; 'fallback' (asl shakl) bo'lsa o'rniga qo'yiladi."""
     cache = {}
     for sc in spec.get("scenes", []):
         keep = []
@@ -734,14 +800,46 @@ def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
             path = None
             if api_key and name:
                 if name not in cache:
-                    cache[name] = fetch_pixabay_image(name, api_key, out_dir)
+                    cache[name] = fetch_pixabay_image(name, api_key, out_dir, log)
                 path = cache[name]
             if path is None:
                 log(f"[2/5] Rasm topilmadi, o'tkazib yuborildi: {name or '?'}")
+                if d.get("fallback"):
+                    keep.append(d["fallback"])
                 continue
             d["file"] = str(path)
             keep.append(d)
         sc["drawing"] = keep
+
+
+def apply_images(spec: dict, enabled: bool):
+    """Rasmli rejim: har sahnaga bitta rasm joylaydi. Rasmsiz rejim: barcha rasmlarni olib tashlaydi.
+    Rasm nomi: o'qituvchi/JSON bergan 'image' yoki sahna matnidagi kalit so'z.
+    Yuqorida shakl (auto rejim) bo'lsa, shakl o'rniga rasm qo'yiladi; shakl fallback sifatida saqlanadi.
+    Aks holda rasm sahna matni ostiga joylanadi."""
+    for sc in spec.get("scenes", []):
+        hint = str(sc.pop("image_hint", "") or "").strip()
+        drawing = [d for d in sc.get("drawing", []) if d.get("type") != "image"]
+        sc["drawing"] = drawing
+        if not enabled:
+            continue
+        name = hint or image_query_for(str(sc.get("voice", "")))
+        if not name:
+            continue
+        top_icon = next(
+            (d for d in drawing if d.get("type") == "icon" and float(d.get("at", [0, 1])[1]) < 0.4), None
+        )
+        if top_icon is not None:
+            drawing.remove(top_icon)
+            drawing.append({"type": "image", "name": name, "at": list(top_icon["at"]),
+                            "h": 0.28, "maxw": 0.6, "fallback": top_icon})
+            continue
+        ys = [float(d["at"][1]) for d in drawing if d.get("type") == "label" and "at" in d]
+        top = (max(ys) + 0.10 if ys else 0.05) + 0.03
+        h = max(0.2, min(0.36, 0.97 - top))
+        cy = min(top + h / 2, 0.97 - h / 2)
+        drawing.append({"type": "image", "name": name, "at": [0.5, round(cy, 3)],
+                        "h": round(h, 3), "maxw": 0.5})
 
 
 def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
@@ -819,16 +917,14 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         if not hl or hl.lower() not in title.lower():
             toks = re.findall(r"[^\W\d_][\w'ʻʼ-]*", title)
             hl = max(toks, key=len) if toks else ""
-        img_kw = str(p.get("image", "") or "").strip()
-        if img_kw:
-            # Rasm sahna OXIRIDA, o'ng pastki burchakda (avatar chap pastda) — chiziqlardan keyin chiqadi
-            drawing.append({"type": "image", "name": img_kw, "at": [0.78, 0.90], "h": 0.26, "maxw": 0.46})
+        img_kw = str(p.get("image", "") or "").strip()  # rasm joylashuvi apply_images() da hal qilinadi
         sc = {
             "duration": dur,
             "text": title,
             "title": True,
             "drawing": drawing,
             "voice": " ".join(str(b.get("text", "")) for b in blocks),
+            "image_hint": img_kw,
         }
         if hl:
             sc["highlight"] = hl
@@ -880,8 +976,11 @@ def _process_audio_core(
     script_text: str | None = None,
     scene_plan: list | None = None,
     pixabay_key: str | None = None,
+    images: bool = True,
 ):
     """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
+
+    images: True bo'lsa sahnalarga Pixabay rasmlari qo'shiladi (kalit kerak); False bo'lsa rasmsiz chiqadi.
 
     language: Whisper uchun qat'iy til kodi ("uz" yoki "en"). Avto-aniqlash ishlatilmaydi.
     script_text: ixtiyoriy. Berilsa, Whisper matni o'rniga shu matn ishlatiladi,
@@ -889,6 +988,11 @@ def _process_audio_core(
     """
     if language not in SUPPORTED_LANGS:
         raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
+    if images and not (pixabay_key or os.environ.get("PIXABAY_API_KEY", "")):
+        raise RuntimeError(
+            "Rasmli video uchun PIXABAY_API_KEY kerak (Streamlit Secrets'ga qo'shing). "
+            "Yoki 'Rasmsiz video' tugmasini bosing."
+        )
     def log(msg: str):
         if progress_cb:
             progress_cb(msg)
@@ -953,7 +1057,12 @@ def _process_audio_core(
         except Exception as exc:
             log(f"Groq bezak o'tkazib yuborildi ({exc}), standart ssenariy ishlatiladi.")
 
-    resolve_images(spec, work_dir / "images", pixabay_key or os.environ.get("PIXABAY_API_KEY", ""), log)
+    apply_images(spec, enabled=images)
+    if images:
+        log("[2/5] Pixabay'dan rasmlar yuklanmoqda (3D/multfilm uslubi)...")
+        resolve_images(spec, work_dir / "images", pixabay_key or os.environ.get("PIXABAY_API_KEY", ""), log)
+    else:
+        log("[2/5] Rasmsiz rejim: rasmlar chizilmaydi.")
     json_path = work_dir / "sahnalar.json"
     json_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"[2/5] Ssenariy tayyor: {len(spec['scenes'])} sahna.")

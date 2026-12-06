@@ -37,9 +37,9 @@ pixabay_key = pixabay_key or os.environ.get("PIXABAY_API_KEY", "")
 with st.sidebar:
     st.header("Sozlamalar")
     if pixabay_key:
-        st.success("Pixabay kaliti topildi: rasmlar avtomatik yuklanadi.")
+        st.success("Pixabay kaliti topildi: 'Rasmli video' tugmasi ishlaydi.")
     else:
-        st.info("Pixabay kaliti yo'q: rasmlar o'tkazib yuboriladi (Secrets'ga PIXABAY_API_KEY qo'shing).")
+        st.info("Pixabay kaliti yo'q: faqat 'Rasmsiz video' ishlaydi (Secrets'ga PIXABAY_API_KEY qo'shing).")
     if secret_keys:
         st.success(f"Secrets / Env dan {len(secret_keys)} ta Groq API kaliti topildi.")
     groq_input = st.text_area(
@@ -96,7 +96,19 @@ if uploaded is not None and scene_plan is None:
     else:
         st.warning("JSON berilmagan. Ssenariyni AI yozishi uchun Groq API kalitini kiriting (chap panel); kalitsiz audio faqat matnga aylantiriladi.")
 
-if ready and st.button("🚀 Video yaratish", type="primary", use_container_width=True):
+col_img, col_plain = st.columns(2)
+with col_img:
+    btn_img = st.button("🖼️ Rasmli video (3D, Pixabay)", type="primary",
+                        use_container_width=True, disabled=not ready)
+with col_plain:
+    btn_plain = st.button("✏️ Rasmsiz video", use_container_width=True, disabled=not ready)
+
+if ready and (btn_img or btn_plain):
+    use_images = bool(btn_img)
+    if use_images and not pixabay_key:
+        st.error("Rasmli video uchun Pixabay kaliti kerak: Streamlit Secrets'ga PIXABAY_API_KEY qo'shing. "
+                 "Hozircha 'Rasmsiz video' tugmasidan foydalaning.")
+        st.stop()
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp_dir = Path(tmp_str)
         safe_name = re.sub(r"[^\w.-]+", "_", uploaded.name)
@@ -124,6 +136,7 @@ if ready and st.button("🚀 Video yaratish", type="primary", use_container_widt
                     scene_plan=scene_plan,
                     groq_api_keys=all_keys,
                     pixabay_key=pixabay_key,
+                    images=use_images,
                 )
         except (RuntimeError, ValueError) as exc:
             # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
