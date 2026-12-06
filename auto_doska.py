@@ -3,6 +3,7 @@
 import argparse
 import gc
 import json
+import numpy as np
 import os
 import re
 import shutil
@@ -180,15 +181,50 @@ def transcribe_local_raw(audio_path: str, model_size: str = "base", language: st
     except Exception:
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-    seg_iter, _ = model.transcribe(audio_path, beam_size=3, vad_filter=True, language=language, word_timestamps=True)
+    # WAV bo'lsa, avval o'zimiz 16 kHz numpy massivga o'tkazamiz (av/ffmpeg dekoderiga bog'liq emas)
+    src = _load_wav_16k(audio_path)
+    if src is None:
+        src = audio_path
     segments, words = [], []
-    for seg in seg_iter:
-        if clean_words(seg.text):
-            segments.append((float(seg.start), float(seg.end), clean_words(seg.text)))
-        for w in (getattr(seg, "words", None) or []):
-            if clean_words(w.word):
-                words.append((float(w.start), float(w.end), w.word))
+    try:
+        seg_iter, _ = model.transcribe(src, beam_size=3, vad_filter=True, language=language, word_timestamps=True)
+        for seg in seg_iter:
+            if clean_words(seg.text):
+                segments.append((float(seg.start), float(seg.end), clean_words(seg.text)))
+            for w in (getattr(seg, "words", None) or []):
+                if clean_words(w.word):
+                    words.append((float(w.start), float(w.end), w.word))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Audioni lokal Whisper o'qiy olmadi ({type(exc).__name__}: {exc}). "
+            "Faylni WAV (PCM) formatida yuboring yoki boshqa fayl bilan sinab ko'ring."
+        ) from exc
     return segments, words
+
+
+def _load_wav_16k(path):
+    """PCM WAV ni 16 kHz mono float32 massiv qilib o'qiydi. Qo'llab-quvvatlanmasa None."""
+    import wave
+    try:
+        with wave.open(str(path), "rb") as wf:
+            ch, sw, sr, n = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+            raw = wf.readframes(n)
+    except Exception:
+        return None
+    if sw == 2:
+        x = np.frombuffer(raw, "<i2").astype(np.float32) / 32768.0
+    elif sw == 1:
+        x = (np.frombuffer(raw, np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sw == 4:
+        x = np.frombuffer(raw, "<i4").astype(np.float32) / 2147483648.0
+    else:
+        return None
+    if ch > 1:
+        x = x.reshape(-1, ch).mean(axis=1)
+    if sr != 16000 and x.size:
+        t_new = np.linspace(0, x.size - 1, int(x.size * 16000 / sr))
+        x = np.interp(t_new, np.arange(x.size), x).astype(np.float32)
+    return x
 
 
 def transcribe_groq(audio_path: str, api_key: str, language: str = "uz"):
