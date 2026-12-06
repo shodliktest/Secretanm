@@ -51,3 +51,8 @@ Natija foydalanuvchi Desktop papkasiga `<nom>_tayyor.mp4` sifatida yoziladi.
 - `auto_doska.py` — ssenariy o'qish, vaqt moslash va render boshqaruvi
 - `doskada-qahramon/` — render skriptlari, shriftlar va rasmlar
 - `examples/` — namuna ssenariylar
+
+## Rasmlar (Pixabay)
+- Sahna JSON'da `"image": "apple"` (ingliz tilidagi kalit so'z) yozilsa, shu sahnaning oxirida rangli rasm chiqadi.
+- Rasm Pixabay'dan olinadi. Streamlit **Secrets**'ga `PIXABAY_API_KEY = "..."` qo'shing (bepul kalit: pixabay.com/api/docs).
+- Kalit yo'q yoki rasm topilmasa, rasm o'tkazib yuboriladi va video rasmsiz chiqadi.
