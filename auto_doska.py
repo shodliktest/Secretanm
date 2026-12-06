@@ -879,7 +879,16 @@ def apply_images(spec: dict, enabled: bool):
     Aks holda rasm sahna matni ostiga joylanadi."""
     for sc in spec.get("scenes", []):
         hint = str(sc.pop("image_hint", "") or "").strip()
-        drawing = [d for d in sc.get("drawing", []) if d.get("type") != "image"]
+        drawing = []
+        for d in sc.get("drawing", []):
+            if d.get("type") != "image":
+                drawing.append(d)
+            elif d.get("inline"):
+                # misol gapidagi kichik rasm: rasmli rejimda qoladi, rasmsizda asl shakl qaytadi
+                if enabled:
+                    drawing.append(d)
+                elif d.get("fallback"):
+                    drawing.append(d["fallback"])
         sc["drawing"] = drawing
         if not enabled:
             continue
@@ -926,6 +935,7 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
             text_b = str(b.get("text", ""))
             # Boshidagi V/X (yoki ✓/✗) belgisi — gap BOSHIDA chiziladi
             mark, side = None, "end"
+            mark_src = None  # "keyword" — misol gapi (bezak kalit so'z bo'yicha); X/V gaplarida bezak yo'q
             mm = re.match(r"^\s*((?:\d+[.)]\s*)?)(V|✓|✔|X|✗|✘)\s+(.*)$", text_b)
             if mm:
                 mark = "check" if mm.group(2) in ("V", "✓", "✔") else "cross"
@@ -935,6 +945,7 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
                 mark = str(b["icon"]).strip()  # aniq ko'rsatilgan shakl — gap OXIRIDA
             elif color != "yellow" and not re.search(r"\+|->|=|Qoida|Kim\?", text_b):
                 mark = keyword_icon(text_b)  # kalit so'zga qarab shakl — gap OXIRIDA
+                mark_src = "keyword" if mark else None
             # Xato/to'g'ri guruhlari orasiga chiziq
             if mark in ("check", "cross"):
                 if last_group in ("check", "cross") and mark != last_group and y_line < 0.9:
@@ -967,9 +978,30 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
                     "bold": False,
                     "color": color if color in PLAN_COLORS else "white",
                 }
-                if mark and ((side == "start" and j == 0) or (side == "end" and j == len(parts) - 1)):
-                    item["mark"] = mark
-                drawing.append(item)
+                inline_done = False
+                if mark_src == "keyword" and side == "end" and j == len(parts) - 1:
+                    inline_q = image_query_for(text_b)
+                    if inline_q:
+                        # Kichik 3D rasm gap oxirida (ot/fe'l bo'yicha); shakl — rasm yuklanmasa zaxira
+                        tw = _text_px(part, blk_px)
+                        img_px, gap = 78, 16
+                        if 0.5 + (tw / 2 + gap + img_px) / 940 <= 0.98:
+                            cx = round(0.5 + (tw / 2 + gap + img_px / 2) / 940, 3)
+                            cy = round(y_line + 0.045, 3)
+                            img_item = {"type": "image", "name": inline_q, "at": [cx, cy],
+                                        "h": round(img_px / 1020, 4), "maxw": round(img_px / 940, 4),
+                                        "inline": True}
+                            if mark:
+                                img_item["fallback"] = {"type": "icon", "name": mark, "at": [cx, cy],
+                                                        "size": 0.075,
+                                                        "color": color if color in PLAN_COLORS else "white"}
+                            drawing.append(item)
+                            drawing.append(img_item)
+                            inline_done = True
+                if not inline_done:
+                    if mark and ((side == "start" and j == 0) or (side == "end" and j == len(parts) - 1)):
+                        item["mark"] = mark
+                    drawing.append(item)
                 y_line += 0.10
             y_line += 0.015  # bloklar orasida kichik bo'shliq
         title = str(p.get("title", "")).strip() or f"{i + 1}-sahna"
