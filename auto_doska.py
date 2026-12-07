@@ -930,7 +930,7 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
         last_group = None  # "check" (to'g'ri) yoki "cross" (xato) — guruhlarni chiziq bilan ajratamiz
         SIZE = 0.09
         size_px = SIZE * 940  # chizma maydonining qisqa tomoni (renderer bilan bir xil)
-        for b in blocks[:4]:
+        for bi, b in enumerate(blocks[:4]):
             color = b.get("color", "white")
             text_b = str(b.get("text", ""))
             # Boshidagi V/X (yoki ✓/✗) belgisi — gap BOSHIDA chiziladi
@@ -977,6 +977,7 @@ def plan_to_spec(plan: list, total_dur: float, topic: str) -> dict:
                     "size": blk_size,
                     "bold": False,
                     "color": color if color in PLAN_COLORS else "white",
+                    "src": {"scene": i, "block": bi},
                 }
                 inline_done = False
                 if mark_src == "keyword" and side == "end" and j == len(parts) - 1:
@@ -1222,7 +1223,33 @@ def render_plan(
             "-crf", str(crf), "-c:a", "copy", str(out_mp4)
         ], check=True)
 
+    # Ishchi papka tozalanadi — tahrir uchun manifest'ni tashqariga nusxalaymiz
+    manifest_src = out_dir / f"{slug}_doska_manifest.json"
+    if manifest_src.exists():
+        shutil.copyfile(manifest_src, out_mp4.parent / f"{out_mp4.stem}_manifest.json")
+    spec["_plan"] = plan  # Streamlit: sahna rejasi (tahrir va JSON uchun)
     return out_mp4, json_path, spec
+
+
+def read_edl(text: str) -> list | None:
+    """Tahrir JSON ichidagi 'edl' bo'limini o'qiydi: [{s, e, g}]. Yo'q yoki bo'sh bo'lsa None."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    raw = data.get("edl") if isinstance(data, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return None
+    out = []
+    for seg in raw:
+        try:
+            s, e = float(seg["s"]), float(seg["e"])
+            g = min(3.0, max(0.0, float(seg.get("g", 1.0))))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("EDL noto'g'ri: har bir bo'lakda s, e (va g) bo'lishi kerak")
+        if e - s > 0.005:
+            out.append({"s": s, "e": e, "g": g})
+    return out or None
 
 
 def _process_audio_core(
@@ -1328,6 +1355,63 @@ def apply_audio_settings(audio_path: Path, plan: list, cfg: dict | None, out_pat
         s1 = offset + float(sc["end"]) / speed
         new_plan.append({**sc, "start": round(s0, 2), "end": round(s1, 2)})
     return out_path, new_plan
+
+
+# ---------- Audio tahriri (EDL): kesish, ovoz, ko'chirish ----------
+# EDL — chiqish tartibidagi bo'laklar ro'yxati: [{"s": manba_boshi, "e": manba_oxiri, "g": ovoz(0..3)}].
+# Vaqtlar manba (tahrirgacha) audio vaqtida. Bo'lak EDL'da bo'lmasa — kesilgan.
+
+def edl_identity(duration: float) -> list:
+    return [{"s": 0.0, "e": round(float(duration), 3), "g": 1.0}]
+
+
+def src_to_out(edl: list, t: float) -> float:
+    """Manba vaqtini chiqish vaqtiga aylantiradi. Kesilgan joy bo'lsa, eng yaqin chegaraga tushadi."""
+    if not edl:
+        return 0.0
+    out = 0.0
+    best = None
+    for seg in edl:
+        length = seg["e"] - seg["s"]
+        if seg["s"] <= t < seg["e"]:
+            return out + (t - seg["s"])
+        for b_src, b_out in ((seg["s"], out), (seg["e"], out + length)):
+            d = abs(t - b_src)
+            if best is None or d < best[0]:
+                best = (d, b_out)
+        out += length
+    return best[1] if best else t
+
+
+def map_plan_to_out(plan: list, edl: list) -> tuple[list, float]:
+    """Sahna rejasini EDL bo'yicha yangi vaqtlarga o'tkazadi. Qaytaradi: (yangi reja, yangi jami davomiylik)."""
+    new = []
+    for p in plan:
+        q = dict(p)
+        q["start"] = round(src_to_out(edl, float(p["start"])), 2)
+        new.append(q)
+    total = round(sum(seg["e"] - seg["s"] for seg in edl), 2)
+    return new, total
+
+
+def apply_edl(audio_in: Path, edl: list, out_path: Path) -> Path:
+    """EDL bo'yicha audioni yig'adi: bo'laklarni kesadi, ovozini o'zgartiradi, tartibini qo'yadi (ffmpeg)."""
+    segs = [s for s in edl if s["e"] - s["s"] > 0.01]
+    if not segs:
+        raise ValueError("Audio bo'sh: hamma bo'lak kesib tashlangan.")
+    parts = []
+    for k, seg in enumerate(segs):
+        g = min(3.0, max(0.0, float(seg.get("g", 1.0))))
+        parts.append(
+            f"[0:a]atrim=start={float(seg['s']):.3f}:end={float(seg['e']):.3f},asetpts=PTS-STARTPTS,"
+            f"volume={g:.3f}[a{k}]"
+        )
+    fc = ";".join(parts) + ";" + "".join(f"[a{k}]" for k in range(len(segs))) + f"concat=n={len(segs)}:v=0:a=1[out]"
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(audio_in),
+        "-filter_complex", fc, "-map", "[out]", "-c:a", "pcm_s16le", str(out_path),
+    ], check=True)
+    return out_path
 
 
 def to_wav_16k(src: Path, dst: Path) -> Path:
