@@ -20,6 +20,8 @@ st.caption(
     "Audio va sahna JSON faylini yuklang. Video shu ssenariy bo'yicha, "
     "audio vaqtlariga moslab 9:16 formatda boʻr animatsiyali dars sifatida tayyorlanadi."
 )
+mode = st.radio("Rejim", ["🎬 Video yaratish", "🛠️ Studio (render oldidan tahrir)"],
+                horizontal=True, label_visibility="collapsed")
 
 secret_keys = []
 try:
@@ -54,6 +56,14 @@ with st.sidebar:
                     help="Kichik raqam = yuqori sifat va kattaroq fayl.")
     add_outro = st.checkbox("@SHodlikai avatari va 5s outro qoʻshish", value=True)
 
+all_keys = collect_groq_keys(groq_input, extra_dict=st.secrets if secret_keys else None)
+
+if mode.startswith("🛠️"):
+    import studio
+    studio.render(all_keys=all_keys, pixabay_key=pixabay_key, sfx_percent=sfx_percent, crf=crf,
+                  add_outro=add_outro)
+    st.stop()
+
 scene_file = st.file_uploader(
     "1) Sahna JSON fayli (ssenariy)",
     type=["json", "py", "txt"],
@@ -78,8 +88,6 @@ try:
         st.success(f"Ssenariy o'qildi: {len(scene_plan)} ta sahna.")
 except (ValueError, UnicodeDecodeError) as exc:
     st.error(f"Ssenariyda xato: {exc}")
-
-all_keys = collect_groq_keys(groq_input, extra_dict=st.secrets if secret_keys else None)
 
 uploaded = st.file_uploader(
     "2) Audio fayl (.wav, .mp3, .m4a, .ogg, .flac)",

@@ -58,3 +58,10 @@ Natija foydalanuvchi Desktop papkasiga `<nom>_tayyor.mp4` sifatida yoziladi.
 - Pixabay qidiruvi: avval `3d <so'z>` (illustratsiya), keyin `<so'z>` (illustratsiya), keyin foto. Rasmning chetidagi bir xil rangli fon shaffof qilinadi.
 - Streamlit **Secrets**'ga `PIXABAY_API_KEY = "..."` qo'shing (bepul kalit: pixabay.com/api/docs). Kalit yo'q bo'lsa "Rasmli video" xabar beradi; "Rasmsiz video" ishlayveradi.
 - Rasm topilmasa, auto rejimda shakl o'z joyida qoladi, boshqa sahnalarda rasm o'tkazib yuboriladi.
+
+## Studio (render oldidan tahrir)
+- Ilova tepasidagi **"🛠️ Studio"** rejimi: audioni tahlil qiling (yoki tayyor sahna JSON'ini yuklang), so'ng sahnalarni tahrirlang.
+- Har sahnada: sarlavha, boshlanish/tugash vaqti, matn bloklari va ranglari, rasm qidiruv so'zi. Sahna audiosini eshitish mumkin.
+- **"👁 Sahnani ko'rish"** — bitta sahnani kichik render bilan oldindan ko'rish. **"🎬 Hammasini render qilish"** — tahrirlangan reja bilan to'liq video.
+- Matn va vaqt tekshiruvi: bo'sh sarlavha/blok, juda qisqa sahna, ustma-ust vaqt, uzun qator.
+- Tahrirlangan rejani JSON sifatida yuklab olish mumkin (keyingi safar tayyor ssenariy sifatida ishlatish uchun).
