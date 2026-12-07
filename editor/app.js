@@ -187,7 +187,7 @@ const planToken = qp.get('plan');
 $('backBtn').hidden = !backUrl;
 if (planToken) {
   unpackPlan(planToken)
-    .then((text) => loadText(text))
+    .then((text) => { $('pasteIn').value = text; loadText(text); })
     .catch((err) => { $('loadMsg').textContent = `Streamlit'dan ssenariy o'qilmadi: ${err.message}`; });
 }
 

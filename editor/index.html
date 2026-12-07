@@ -15,9 +15,11 @@
   <main class="grid">
     <section class="panel">
       <h2>1. Ssenariy</h2>
-      <input type="file" id="fileIn" accept=".json,application/json">
-      <textarea id="pasteIn" rows="4" placeholder="yoki JSON matnini shu yerga joylang"></textarea>
+      <label for="pasteIn" class="msg">Qo'lda kiriting (JSON yoki sahnalar matni, Streamlit'dagidek):</label>
+      <textarea id="pasteIn" rows="8" placeholder="JSON yoki sahnalar matnini shu yerga joylang"></textarea>
       <button id="loadBtn" class="btn">Yuklash</button>
+      <p class="msg small">Yoki faylni tanlang:</p>
+      <input type="file" id="fileIn" accept=".json,application/json">
       <p id="loadMsg" class="msg"></p>
 
       <h2>2. Audio sozlamalari</h2>
