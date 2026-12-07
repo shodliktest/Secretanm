@@ -575,6 +575,8 @@ def build_scene(cv, sc, idx, fmt, problems):
         x = (tbox[0] + tbox[2]) / 2 - wpx / 2
         yb = ytop + asc + li * lh
         el = cv.text_line_element(chars, x, yb, size, FONT_BOLD)
+        # tahrir uchun: sarlavha matni (manifest uchun) — qaysi sahna/blok ekaniga bog'lanadi
+        el.src = {"scene": idx, "block": "title"} if sc.get("title") else None
         elements.append(el)
         text_lines_geo.append((ln, x, yb, f))
     # chizmalar
@@ -726,6 +728,7 @@ def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
         if len(txt) > 22 and t == "label":
             problems.append((idx, "ogohlantirish", "chizmadagi yozuv uzun: \"%s\"" % txt))
         el = cv.text_line_element(chars, tx, yb, size, fpath, kind="label")
+        el.src = d.get("src")  # {"scene", "block"} — plan_to_spec beradi (tahrir manifest uchun)
         out = []
         if mark:
             if mark not in ICONS:
@@ -1186,6 +1189,33 @@ def voice_script(spec, fmt, frames, path):
         fh.write("\n".join(lines))
 
 
+def write_manifest(path, built, starts, W, H):
+    """Matn bloklarining ekrandagi joyi (0..1) va sahna vaqti: video ustida bosib tahrirlash uchun.
+    Har (sahna, blok) uchun bitta yozuv; bbox barcha qatorlarning birlashmasi."""
+    import json as _json
+    boxes = {}
+    for i, (els, ul) in enumerate(built):
+        for el in els + ([ul] if ul else []):
+            src = getattr(el, "src", None)
+            if not src:
+                continue
+            blk = src["block"] if str(src["block"]) == "title" else int(src["block"])
+            key = (int(src["scene"]), blk)
+            x0, y0, x1, y1 = el.bbox
+            if key in boxes:
+                a = boxes[key]
+                boxes[key] = [min(a[0], x0), min(a[1], y0), max(a[2], x1), max(a[3], y1)]
+            else:
+                boxes[key] = [x0, y0, x1, y1]
+    # Ixcham format: [sahna, blok (raqam yoki "title"), t0, t1, x0, y0, x1, y1] — x/y 0..1 nisbatda
+    items = []
+    for (si, blk), (x0, y0, x1, y1) in sorted(boxes.items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
+        items.append([si, blk, round(float(starts[si]) / FPS, 2), round(float(starts[si + 1]) / FPS, 2),
+                      round(x0 / W, 4), round(y0 / H, 4), round(x1 / W, 4), round(y1 / H, 4)])
+    with open(path, "w", encoding="utf-8") as fh:
+        _json.dump({"v": 1, "items": items}, fh, ensure_ascii=False, separators=(",", ":"))
+
+
 def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
     cv, frames, built, problems = prepare(spec, fmt)
     nerr = report(spec, fmt, frames, problems)
@@ -1213,6 +1243,7 @@ def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
             timeline.append({"kind": el.kind if el.kind != "label" else "label", "t0": T0 + el.t0, "t1": T0 + el.t1,
                              "chars": len(getattr(el, "text", "")) or 6})
     base = os.path.splitext(os.path.basename(name or "doskada"))[0]
+    write_manifest(os.path.join(out, base + "_manifest.json"), built, starts, W, H)
     mp4 = os.path.join(out, base + ".mp4")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H),
            "-r", str(FPS), "-i", "-"]

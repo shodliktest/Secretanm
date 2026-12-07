@@ -11,10 +11,13 @@ import streamlit as st
 import handoff
 from auto_doska import (
     apply_audio_settings,
+    apply_edl,
     collect_groq_keys,
+    map_plan_to_out,
     parse_scene_plan,
     process_audio,
     read_audio_settings,
+    read_edl,
 )
 
 st.set_page_config(
@@ -96,6 +99,58 @@ if mode.startswith("🛠️"):
                   add_outro=add_outro)
     st.stop()
 
+def render_plan_out(spec, render_plan, scene_plan):
+    """Tahrir uchun sahna rejasi: render qilingan vaqtlar bo'yicha (audio bilan bir xil koordinatada)."""
+    plan = spec.get("_plan") or render_plan or scene_plan
+    return [dict(p) for p in plan] if plan else None
+
+
+def show_result(res):
+    st.success(f"Video tayyor! ({res['scenes']} sahna, {res['duration']} s)")
+    st.video(res["video"])
+    st.download_button(
+        label="⬇️ Tayyor videoni yuklab olish (.mp4)",
+        data=res["video"],
+        file_name=res["video_name"],
+        mime="video/mp4",
+        use_container_width=True,
+        key="dl_video",
+    )
+    if not res.get("plan"):
+        return
+    st.divider()
+    st.subheader("✏️ Videoni tahrirlash")
+    st.caption(
+        "Tahrir oynasida: video ustidagi matnni bosib o'zgartiring; audioda bo'lak tanlab kesing, "
+        "ovozini o'zgartiring yoki boshqa joyga ko'chiring. So'ng Streamlit'ga qaytarib qayta render qiling."
+    )
+    st.download_button(
+        label="🎵 Tahrir uchun audio (qayta render uchun ham shu fayl kerak)",
+        data=res["audio"],
+        file_name=res["audio_name"],
+        use_container_width=True,
+        key="dl_audio",
+    )
+    payload = {"title": "", "scenes": res["plan"]}
+    if res.get("manifest"):
+        payload["manifest"] = res["manifest"]
+    plan_json = json.dumps(payload, ensure_ascii=False)
+    editor_href = handoff.editor_link(res["plan"], None, back=APP_URL, manifest=res.get("manifest"))
+    if editor_href:
+        st.link_button("✏️ Tahrir oynasini ochish (video ustida matn va audio)", editor_href,
+                       use_container_width=True)
+    else:
+        st.caption("Tahrir havolasi juda uzun: quyidagi JSON faylni tahrir sahifasida \"Yuklash\" orqali oching.")
+    st.download_button(
+        label="📝 Ssenariy + video joylari (JSON, tahrir sahifasiga yuklash uchun)",
+        data=plan_json.encode("utf-8"),
+        file_name="sahna_reja.json",
+        mime="application/json",
+        use_container_width=True,
+        key="dl_plan",
+    )
+
+
 scene_file = st.file_uploader(
     "1) Sahna JSON fayli (ssenariy)",
     type=["json", "py", "txt"],
@@ -126,6 +181,15 @@ except (ValueError, UnicodeDecodeError) as exc:
 
 # Tahrir sahifasidan kelgan audio sozlamalari (tezlik, ovoz, siljish)
 audio_cfg = read_audio_settings(scene_text) if scene_plan is not None else None
+edl = None
+if scene_plan is not None:
+    try:
+        edl = read_edl(scene_text)
+    except ValueError as exc:
+        st.error(str(exc))
+if edl:
+    st.info("Tahrir oynasidagi audio tahriri (kesish/ovoz/ko'chirish) qayta renderda qo'llanadi. "
+            "Audio sifatida Streamlit'da yuklab olingan \"Tahrir uchun audio\" faylini yuklang.")
 if audio_cfg:
     st.info(
         f"Audio sozlamalari: tezlik x{audio_cfg['speed']}, ovoz x{audio_cfg['volume']}, "
@@ -183,7 +247,11 @@ if ready and (btn_img or btn_plain):
 
         try:
             with st.spinner("Video tayyorlanmoqda, biroz kuting..."):
-                if scene_plan is not None and audio_cfg:
+                if scene_plan is not None and edl:
+                    # Tahrir oynasidan: audio EDL bo'yicha yig'iladi, sahna vaqtlari shu audioga moslanadi
+                    render_audio = apply_edl(audio_path, edl, tmp_dir / "edl_audio.wav")
+                    render_plan, _ = map_plan_to_out(scene_plan, edl)
+                elif scene_plan is not None and audio_cfg:
                     render_audio, render_plan = apply_audio_settings(
                         audio_path, scene_plan, audio_cfg, tmp_dir / "tahrir_audio.wav"
                     )
@@ -205,33 +273,27 @@ if ready and (btn_img or btn_plain):
             st.error(str(exc))
             st.stop()
 
-        video_bytes = final_mp4.read_bytes()
-        st.success(f"Video tayyor! ({len(spec['scenes'])} sahna, {spec['duration']} s)")
-        st.video(video_bytes)
-
-        st.download_button(
-            label="⬇️ Tayyor videoni yuklab olish (.mp4)",
-            data=video_bytes,
-            file_name=final_mp4.name,
-            mime="video/mp4",
-            use_container_width=True,
-        )
-
-        plan_out = spec.get("_plan")
-        if plan_out:
-            plan_json = json.dumps({"title": spec.get("topic", ""), "scenes": plan_out}, ensure_ascii=False, indent=2)
-            st.download_button(
-                label="📝 Ssenariyni JSON sifatida yuklab olish (tahrir uchun)",
-                data=plan_json.encode("utf-8"),
-                file_name="sahna_reja.json",
-                mime="application/json",
-                use_container_width=True,
-            )
-            with st.expander("Avtomatik yozilgan ssenariy"):
-                st.code(plan_json, language="json")
-        with st.expander("Render ssenariysi (sahnalar.json)"):
-            st.code(json.dumps({k: v for k, v in spec.items() if k != "_plan"}, ensure_ascii=False, indent=2), language="json")
-
-        # Video baytlarini va ssenariyni xotiradan bo'shatish
-        del video_bytes, spec, final_mp4
+        # Natijani sessiyaga saqlaymiz: yuklab olish tugmalari bosilganda ham ko'rinib tursin
+        mf = out_mp4.parent / f"{out_mp4.stem}_manifest.json"
+        manifest_obj = None
+        if mf.exists():
+            try:
+                manifest_obj = json.loads(mf.read_text(encoding="utf-8"))
+            except ValueError:
+                manifest_obj = None
+        st.session_state["result"] = {
+            "video": final_mp4.read_bytes(),
+            "video_name": final_mp4.name,
+            "scenes": len(spec["scenes"]),
+            "duration": spec["duration"],
+            "plan": render_plan_out(spec, render_plan, scene_plan),
+            "manifest": manifest_obj,
+            "audio": Path(render_audio).read_bytes(),
+            "audio_name": f"tahrir_audio{Path(render_audio).suffix or '.wav'}",
+        }
+        del spec, final_mp4
         gc.collect()
+
+
+if st.session_state.get("result"):
+    show_result(st.session_state["result"])

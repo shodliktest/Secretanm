@@ -327,3 +327,39 @@ input[type=file] { font-size: 12px; color: var(--muted); max-width: 100%; }
   .menubar { gap: 8px; }
   .actions { margin-left: auto; }
 }
+
+/* ---------- Video va video ustidagi tahrir joylari ---------- */
+.vid {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; background: #000;
+}
+.overlay { position: absolute; inset: 0; pointer-events: none; }
+.overlay .box {
+  position: absolute; pointer-events: auto; cursor: text;
+  background: rgba(250, 220, 92, 0.06);
+  border: 1px dashed rgba(250, 220, 92, 0.85);
+  border-radius: 6px; padding: 0;
+}
+.overlay .box:hover, .overlay .box:focus-visible {
+  background: rgba(250, 220, 92, 0.18); outline: none; border-style: solid;
+}
+
+/* Audio tanlovi, chiqish (EDL) qatori */
+.selbox {
+  position: absolute; top: 0; bottom: 0; z-index: 4; pointer-events: none;
+  background: rgba(11, 132, 243, 0.22);
+  border-left: 1px solid #0b84f3; border-right: 1px solid #0b84f3;
+}
+.h-edl { height: 34px; }
+.h-edl .lane { height: 34px; }
+.edl-seg {
+  position: absolute; top: 4px; bottom: 4px;
+  background: #1d5c57; border: 1px solid #2f8f86; border-radius: 5px;
+  display: flex; align-items: center; padding: 0 6px;
+  font-size: 11px; color: #d9fbf6; white-space: nowrap; overflow: hidden;
+}
+.edl-seg.mute { background: #5a2a2a; border-color: #a04848; color: #ffd6d6; }
+.edl-hint { position: absolute; left: 8px; top: 9px; color: var(--muted); font-size: 11px; }
+.mini { width: 64px !important; padding: 4px 6px !important; }
+#selInfo { min-width: 220px; white-space: nowrap; }
+.tl-bar { flex-wrap: wrap; }

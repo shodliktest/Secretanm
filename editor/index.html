@@ -44,8 +44,11 @@
     </section>
 
     <section class="tabpane" id="pane-source" hidden>
+      <label class="lbl" for="videoIn">Render qilingan video (.mp4)</label>
+      <input type="file" id="videoIn" accept="video/*">
+      <p class="msg small">Videoni yuklang: matnni bosib tahrirlash uchun. Streamlit'da render tugagach uni yuklab oling.</p>
       <label class="lbl" for="pasteIn">Qo'lda kiriting (JSON yoki sahnalar matni)</label>
-      <textarea id="pasteIn" rows="16" placeholder="JSON yoki sahnalar matnini shu yerga joylang"></textarea>
+      <textarea id="pasteIn" rows="12" placeholder="JSON yoki sahnalar matnini shu yerga joylang"></textarea>
       <button id="loadBtn" class="btn primary wide">Yuklash</button>
       <label class="lbl" for="fileIn">Yoki faylni tanlang</label>
       <input type="file" id="fileIn" accept=".json,application/json">
@@ -59,16 +62,20 @@
         <input type="range" id="volume" min="0" max="3" step="0.05" value="1"></label>
       <label class="slider">Siljish <output id="offOut">0.0</output> s
         <input type="range" id="offset" min="0" max="30" step="0.1" value="0"></label>
-      <label class="lbl" for="audioIn">Audio fayl</label>
+      <label class="lbl" for="audioIn">Tahrir uchun audio (WAV)</label>
       <input type="file" id="audioIn" accept="audio/*">
       <audio id="player" controls preload="metadata"></audio>
-      <p class="msg small">Sahna vaqtlari asl audio bo'yicha. Tezlik va siljishni Streamlit render paytida qo'llaydi.</p>
+      <p class="msg small">Streamlit'dagi "Tahrir uchun audio" faylini shu yerga yuklang: to'lqin va kesishlar shu audioga mos. Tezlik va siljish faqat audio yuklanmagan bo'lsa ishlatiladi.</p>
     </section>
   </aside>
 
   <main class="center">
     <div class="stage">
-      <div class="phone"><div id="screen" class="screen"></div></div>
+      <div class="phone">
+        <div id="screen" class="screen"></div>
+        <video id="vid" class="vid" playsinline preload="auto" hidden></video>
+        <div id="overlay" class="overlay"></div>
+      </div>
     </div>
     <div class="transport">
       <div class="tc">
@@ -119,6 +126,12 @@
   <section class="timeline">
     <div class="tl-bar">
       <span class="muted">Vaqt jadvali</span>
+      <span id="selInfo" class="muted small">Tanlov yo'q: audio ustida suring</span>
+      <button id="cutBtn" class="btn small" title="Tanlangan joyni kesib tashlash">✂ Kesish</button>
+      <button id="gainBtn" class="btn small" title="Tanlangan joy ovozini o'zgartirish">🔈 Ovoz</button>
+      <input type="number" id="gainIn" class="mini" min="0" max="3" step="0.25" value="0" title="0 = ovozsiz, 1 = asl, 2 = ikki baravar">
+      <button id="moveBtn" class="btn small" title="Tanlangan joyni playhead turgan joyga ko'chirish">↔ Ko'chirish</button>
+      <button id="resetEdl" class="btn small danger" title="Audio tahrirlarini bekor qilish">↺ Tiklash</button>
       <span class="grow"></span>
       <label class="zoom">Masshtab
         <input type="range" id="zoom" min="20" max="200" step="5" value="60"></label>
@@ -137,10 +150,15 @@
           <div class="track-label">Audio</div>
           <div class="lane" id="audioLane"><canvas id="wave"></canvas></div>
         </div>
+        <div class="row-track h-edl">
+          <div class="track-label">Chiqish</div>
+          <div class="lane" id="edlLane"></div>
+        </div>
         <div class="row-track h-seq">
           <div class="track-label">Sequence</div>
           <div class="lane" id="seqLane"></div>
         </div>
+        <div id="selBox" class="selbox" hidden></div>
         <div id="playhead" class="playhead"></div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import {
-  COLORS, DEFAULT_AUDIO, activeScene, buildExport, checks, clamp, normalizeAudio,
-  normalizeScene, packPlan, parseInput, totalDuration, unpackPlan,
+  COLORS, DEFAULT_AUDIO, activeScene, buildExport, checks, clamp, cutEdl, edlDuration, gainEdl,
+  identityEdl, moveEdl, normalizeAudio, normalizeScene, packPlan, parseInput, totalDuration,
+  unpackPlan,
 } from './lib.js';
 
 const LABEL_W = 120;        // track-label ustuni (style.css: --label-w)
@@ -15,27 +16,35 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const st = {
   scenes: [],
   audio: { ...DEFAULT_AUDIO },
-  audioDur: 0,
+  audioDur: 0,        // tahrir audiosining davomiyligi (manba vaqti)
+  videoDur: 0,        // yuklangan video davomiyligi
   peaks: null,
   sel: -1,
   t: 0,
   playing: false,
   loop: false,
-  px: 60,            // 1 sekund necha piksel
+  px: 60,             // 1 sekund necha piksel
+  edl: null,          // audio tahriri (null = o'zgarishsiz)
+  manifest: null,     // video ustidagi matn joylari (Streamlit render paytida yozilgan)
+  range: null,        // audio ustida tanlangan diapazon {a, b} (manba vaqti)
 };
 
 const player = $('player');
+const vid = $('vid');
 const qp = new URLSearchParams(location.search);
 const backUrl = qp.get('back') || '';   // Streamlit manzili (qaytish uchun)
 const planToken = qp.get('plan');       // Streamlit'dan kelgan ssenariy
 let raf = 0;
 let lastTs = 0;
 let drag = null;
+let selDrag = null;
 let shownIdx = -2;
 
 const total = () => totalDuration(st.scenes);
-const timelineLen = () => Math.max(total(), st.audioDur, 1) + 3;
+const hasVideo = () => !!vid.getAttribute('src');
 const hasAudio = () => st.audioDur > 0 && !!player.getAttribute('src');
+const sourceDur = () => Math.max(st.audioDur, st.videoDur, total(), 1);
+const timelineLen = () => Math.max(total(), st.audioDur, st.videoDur, 1) + 3;
 const xToTime = (clientX) => {
   const rect = $('tlInner').getBoundingClientRect();
   return clamp((clientX - rect.left - LABEL_W) / st.px, 0, timelineLen());
@@ -53,7 +62,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
 /* ---------- Ssenariy yuklash ---------- */
@@ -63,8 +72,11 @@ function loadText(text) {
     const data = parseInput(text);
     st.scenes = data.scenes;
     st.sel = data.scenes.length ? 0 : -1;
+    st.manifest = data.manifest;
+    st.edl = data.edl;
     setAudioControls(data.audio);
-    $('loadMsg').textContent = `Yuklandi: ${st.scenes.length} ta sahna.`;
+    $('loadMsg').textContent = `Yuklandi: ${st.scenes.length} ta sahna`
+      + (st.manifest ? ' (video ustida tahrir yoqilgan)' : '') + '.';
     seekTo(0);
     renderAll();
   } catch (err) {
@@ -80,6 +92,94 @@ $('fileIn').onchange = async (e) => {
   $('pasteIn').value = text;
   loadText(text);
 };
+
+/* ---------- Video (render qilingan .mp4) ---------- */
+
+$('videoIn').onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (vid.getAttribute('src')) URL.revokeObjectURL(vid.getAttribute('src'));
+  vid.src = URL.createObjectURL(f);
+  vid.onloadedmetadata = () => {
+    if (Number.isFinite(vid.duration)) st.videoDur = vid.duration;
+    vid.hidden = false;
+    $('screen').hidden = true;
+    renderLanes();
+    updateTimeUI();
+    renderOverlay();
+    if (!st.manifest) toast("Video yuklandi. Matnni bosib tahrirlash uchun Streamlit'dan qayta yuklab, oynani ochish kerak.");
+  };
+  vid.ontimeupdate = () => renderOverlay();
+  vid.onended = () => pause();
+  $('loadMsg').textContent = "Video yuklandi: matnni bosib tahrirlashingiz mumkin.";
+};
+
+// Video ustidagi matn joylari: hozirgi vaqtda ko'rinib turgan bloklar bosiladigan bo'ladi
+function blockLabel(it) {
+  const sc = st.scenes[it.scene];
+  if (!sc) return '';
+  if (it.block === 'title') return sc.title;
+  return (sc.blocks[it.block] && sc.blocks[it.block].text) || '';
+}
+
+function renderOverlay() {
+  const ov = $('overlay');
+  if (!hasVideo() || !st.manifest) {
+    if (ov.dataset.key) {
+      ov.innerHTML = '';
+      ov.dataset.key = '';
+    }
+    return;
+  }
+  const t = vid.currentTime;
+  const items = st.manifest.items.filter((it) => t >= it.t0 && t < it.t1);
+  const key = items.map((it) => `${it.scene}:${it.block}`).join('|');
+  if (key === ov.dataset.key) return;
+  ov.dataset.key = key;
+  ov.innerHTML = items.map((it) => {
+    const [x0, y0, x1, y1] = it.bbox;
+    return `<button class="box" data-scene="${it.scene}" data-block="${it.block}"
+      style="left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%"
+      title="${esc(blockLabel(it))}"></button>`;
+  }).join('');
+}
+
+function activateRightTab(name) {
+  document.querySelectorAll('.right .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('.right > .tabpane').forEach((p) => { p.hidden = p.id !== `pane-${name}`; });
+}
+
+// Video ustidagi matnni bosish: sahna o'ng panelda ochiladi va matn maydoni fokusga olinadi
+$('overlay').addEventListener('click', (e) => {
+  const b = e.target.closest('.box');
+  if (!b) return;
+  pause();
+  const sceneIdx = Number(b.dataset.scene);
+  const blk = b.dataset.block;
+  if (!st.scenes[sceneIdx]) return;
+  st.sel = sceneIdx;
+  renderList();
+  renderProps();
+  renderLanes();
+  activateRightTab('sel');
+  const input = blk === 'title'
+    ? $('propsBody').querySelector('[data-k="title"]')
+    : $('propsBody').querySelector(`[data-k="text"][data-j="${blk}"]`);
+  if (input) {
+    input.focus();
+    input.select();
+    input.scrollIntoView({ block: 'center' });
+  }
+  toast("Matnni o'zgartiring, so'ng \"Streamlit'ga qaytarish\" va qayta render.");
+});
+
+// Sahnalar yoki bloklar tuzilishi o'zgarsa, video ustidagi joylar to'g'ri bo'lmay qoladi
+function structuralChange() {
+  if (!st.manifest) return;
+  st.manifest = null;
+  renderOverlay();
+  toast("Sahna/blok tuzilishi o'zgardi: video ustidagi tahrir o'chdi. Yangi render qiling.");
+}
 
 /* ---------- Audio sozlamalari ---------- */
 
@@ -184,6 +284,7 @@ $('addScene').onclick = () => {
   const last = total();
   st.scenes.push(normalizeScene({ start: last, end: last + 5, title: 'Yangi sahna', blocks: [{ text: '', color: 'white' }] }));
   st.sel = st.scenes.length - 1;
+  structuralChange();
   renderAll();
 };
 
@@ -235,6 +336,7 @@ function onPropEdit(e) {
     if (k === 'color') t.closest('.block').querySelector('.swatch').style.background = CSS_COLOR[t.value] || '#f5f5f5';
   } else if (k === 'start' || k === 'end') {
     sc[k] = Number(t.value) || 0;
+    if (t.type === 'number' && e.type === 'change') structuralChange();
   } else {
     sc[k] = t.value;
   }
@@ -254,16 +356,21 @@ $('propsBody').addEventListener('click', (e) => {
   if (act === 'del') {
     st.scenes.splice(i, 1);
     st.sel = Math.min(i, st.scenes.length - 1);
+    structuralChange();
   } else if (act === 'up' && i > 0) {
     [st.scenes[i - 1], st.scenes[i]] = [st.scenes[i], st.scenes[i - 1]];
     st.sel = i - 1;
+    structuralChange();
   } else if (act === 'down' && i < n - 1) {
     [st.scenes[i + 1], st.scenes[i]] = [st.scenes[i], st.scenes[i + 1]];
     st.sel = i + 1;
+    structuralChange();
   } else if (act === 'addBlock') {
     sc.blocks.push({ text: '', color: 'white' });
+    structuralChange();
   } else if (act === 'delBlock') {
     sc.blocks.splice(Number(btn.dataset.j), 1);
+    structuralChange();
   }
   renderAll();
 });
@@ -277,8 +384,84 @@ function renderChecks() {
   $('checkCount').textContent = bad ? String(bad) : '';
 }
 
+const exportObj = () => buildExport(st.scenes, st.audio, st.edl);
+
 function renderJson() {
-  $('jsonOut').textContent = JSON.stringify(buildExport(st.scenes, st.audio), null, 2);
+  $('jsonOut').textContent = JSON.stringify(exportObj(), null, 2);
+}
+
+/* ---------- Audio tahriri: tanlov, kesish, ovoz, ko'chirish (EDL) ---------- */
+
+function ensureEdl() {
+  if (!st.edl) st.edl = identityEdl(sourceDur());
+  return st.edl;
+}
+
+function requireRange() {
+  if (!st.range || st.range.b - st.range.a < 0.05) {
+    toast("Avval audio ustida (Audio qatorida) diapazonni sichqoncha bilan tanlang.");
+    return null;
+  }
+  return st.range;
+}
+
+function afterEdlChange(msg) {
+  st.range = null;
+  drawSelection();
+  renderLanes();
+  renderJson();
+  toast(`${msg} Chiqish davomiyligi: ${edlDuration(st.edl).toFixed(2)} s. Streamlit'da qayta render qiling.`);
+}
+
+$('cutBtn').onclick = () => {
+  const r = requireRange();
+  if (!r) return;
+  st.edl = cutEdl(ensureEdl(), r.a, r.b);
+  afterEdlChange("Tanlangan joy kesildi.");
+};
+
+$('gainBtn').onclick = () => {
+  const r = requireRange();
+  if (!r) return;
+  const g = clamp(Number($('gainIn').value) || 0, 0, 3);
+  st.edl = gainEdl(ensureEdl(), r.a, r.b, g);
+  afterEdlChange(`Tanlangan joy ovozi x${g}.`);
+};
+
+$('moveBtn').onclick = () => {
+  const r = requireRange();
+  if (!r) return;
+  const dest = clamp(curT(), 0, sourceDur());
+  if (dest > r.a - 0.01 && dest < r.b + 0.01) {
+    toast("Playhead tanlangan joy ichida: uni tashqariga qo'ying.");
+    return;
+  }
+  st.edl = moveEdl(ensureEdl(), r.a, r.b, dest);
+  afterEdlChange(`Tanlangan joy ${dest.toFixed(2)} s oldiga ko'chirildi.`);
+};
+
+$('resetEdl').onclick = () => {
+  st.edl = null;
+  st.range = null;
+  drawSelection();
+  renderLanes();
+  renderJson();
+  toast("Audio tahrirlari bekor qilindi.");
+};
+
+function drawSelection() {
+  const box = $('selBox');
+  const info = $('selInfo');
+  if (!st.range) {
+    box.hidden = true;
+    info.textContent = "Tanlov yo'q: audio ustida suring";
+    return;
+  }
+  const { a, b } = st.range;
+  box.hidden = false;
+  box.style.left = `${LABEL_W + a * st.px}px`;
+  box.style.width = `${(b - a) * st.px}px`;
+  info.textContent = `Tanlov: ${a.toFixed(2)}–${b.toFixed(2)} s (${(b - a).toFixed(2)} s)`;
 }
 
 /* ---------- Vaqt jadvali (pastki) ---------- */
@@ -305,11 +488,22 @@ function renderLanes() {
   $('audioLane').style.width = `${w}px`;
   drawWave(w);
 
+  $('edlLane').style.width = `${w}px`;
+  if (!st.edl) {
+    $('edlLane').innerHTML = '<span class="edl-hint">Asl audio (o\'zgarishsiz)</span>';
+  } else {
+    // Bo'laklar manba vaqtida joylashadi; raqam — chiqish tartibi
+    $('edlLane').innerHTML = st.edl.map((s, k) => `
+      <div class="edl-seg${s.g === 0 ? ' mute' : ''}" style="left:${s.s * px}px;width:${Math.max((s.e - s.s) * px, 4)}px"
+           title="${k + 1}-bo'lak: ${s.s.toFixed(2)}–${s.e.toFixed(2)} s, ovoz x${s.g}"><span>${k + 1}${s.g !== 1 ? ` · x${s.g}` : ''}</span></div>`).join('');
+  }
+
   $('seqLane').style.width = `${w}px`;
   $('seqLane').innerHTML = st.scenes.map((sc, i) => `
     <div class="seq${i === st.sel ? ' on' : ''}" data-i="${i}"
          style="left:${sc.start * px}px;width:${Math.max((sc.end - sc.start) * px, 6)}px"
          title="${esc(sc.title)}"><span>${i + 1}. ${esc(sc.title)}</span></div>`).join('');
+  drawSelection();
 }
 
 function drawWave(w) {
@@ -330,7 +524,7 @@ function drawWave(w) {
   }
 }
 
-// Sahna blokini sichqoncha bilan surish (butun blok) yoki chetidan cho'zish
+// Sichqoncha: sahna bloki (surish/cho'zish), audio qatori (diapazon tanlash), lineyka/qatorlar (sakrash)
 $('tlInner').addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.seq');
   if (el) {
@@ -338,7 +532,7 @@ $('tlInner').addEventListener('pointerdown', (e) => {
     const sc = st.scenes[i];
     const rect = el.getBoundingClientRect();
     const edge = e.clientX - rect.left < 8 ? 'start' : rect.right - e.clientX < 8 ? 'end' : 'move';
-    drag = { i, edge, x0: e.clientX, s0: sc.start, e0: sc.end, el };
+    drag = { i, edge, x0: e.clientX, s0: sc.start, e0: sc.end, el, key0: sceneKey() };
     st.sel = i;
     for (const child of $('seqLane').children) child.classList.toggle('on', Number(child.dataset.i) === i);
     el.setPointerCapture(e.pointerId);
@@ -346,10 +540,26 @@ $('tlInner').addEventListener('pointerdown', (e) => {
     e.preventDefault();
     return;
   }
+  if (e.target.closest('#audioLane')) {
+    const t = xToTime(e.clientX);
+    selDrag = { t0: t, x0: e.clientX, moved: false };
+    $('tlInner').setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return;
+  }
   if (e.target.closest('.ruler, .lane')) seekTo(xToTime(e.clientX));
 });
 
 $('tlInner').addEventListener('pointermove', (e) => {
+  if (selDrag) {
+    if (Math.abs(e.clientX - selDrag.x0) > 3) selDrag.moved = true;
+    if (selDrag.moved) {
+      const t = xToTime(e.clientX);
+      st.range = { a: Math.min(selDrag.t0, t), b: Math.max(selDrag.t0, t) };
+      drawSelection();
+    }
+    return;
+  }
   if (!drag) return;
   const sc = st.scenes[drag.i];
   const d = (e.clientX - drag.x0) / st.px;
@@ -372,12 +582,25 @@ $('tlInner').addEventListener('pointermove', (e) => {
 });
 
 const endDrag = () => {
+  if (selDrag) {
+    if (!selDrag.moved) {
+      st.range = null;
+      seekTo(selDrag.t0);
+    }
+    selDrag = null;
+    drawSelection();
+  }
   if (!drag) return;
+  const changed = sceneKey() !== drag.key0;
   drag = null;
+  if (changed) structuralChange();
   renderAll();
 };
 $('tlInner').addEventListener('pointerup', endDrag);
 $('tlInner').addEventListener('pointercancel', endDrag);
+
+// Sahna vaqtlari o'zgarsa video ustidagi joylar to'g'ri bo'lmay qoladi
+const sceneKey = () => st.scenes.map((s) => `${s.start}-${s.end}`).join('|');
 
 $('zoom').addEventListener('input', (e) => {
   st.px = Number(e.target.value);
@@ -385,16 +608,23 @@ $('zoom').addEventListener('input', (e) => {
   updateTimeUI();
 });
 
-/* ---------- Ijro: playhead, audio sinxron ---------- */
+/* ---------- Ijro: playhead, video/audio sinxron ---------- */
+
+// Hozirgi vaqt: video yuklangan bo'lsa undan, aks holda playhead'dan
+function curT() {
+  return hasVideo() ? vid.currentTime : st.t;
+}
 
 function seekTo(t) {
-  st.t = clamp(t, 0, total());
+  st.t = clamp(t, 0, sourceDur());
+  if (hasVideo()) vid.currentTime = st.t;
   if (hasAudio()) {
     player.currentTime = st.t;
-    if (st.playing) player.play().catch(() => {});
+    if (st.playing && !hasVideo()) player.play().catch(() => {});
   }
   updateTimeUI();
   showScreen();
+  renderOverlay();
 }
 
 function updateTimeUI() {
@@ -412,11 +642,14 @@ function togglePlay() {
 }
 
 function play() {
-  if (!st.scenes.length && !hasAudio()) return;
-  if (st.t >= total() - 0.01) seekTo(0);
+  if (!st.scenes.length && !hasAudio() && !hasVideo()) return;
+  if (st.t >= sourceDur() - 0.01) seekTo(0);
   st.playing = true;
   lastTs = performance.now();
-  if (hasAudio()) {
+  if (hasVideo()) {
+    vid.currentTime = st.t;
+    vid.play().catch(() => {});
+  } else if (hasAudio()) {
     player.currentTime = st.t;
     player.play().catch(() => {});
   }
@@ -427,6 +660,7 @@ function play() {
 function pause() {
   st.playing = false;
   cancelAnimationFrame(raf);
+  if (hasVideo()) vid.pause();
   if (player.getAttribute('src')) player.pause();
   updateTimeUI();
 }
@@ -434,11 +668,12 @@ function pause() {
 function tick(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000);
   lastTs = ts;
-  if (hasAudio() && !player.paused) st.t = player.currentTime;
+  if (hasVideo() && !vid.paused) st.t = vid.currentTime;
+  else if (!hasVideo() && hasAudio() && !player.paused) st.t = player.currentTime;
   else st.t += dt;
 
-  const end = total();
-  if (st.t >= end) {
+  const end = hasVideo() ? Math.min(total() || vid.duration, vid.duration) : total();
+  if (st.t >= end && !hasVideo()) {
     if (st.loop) {
       seekTo(0);
     } else {
@@ -451,6 +686,7 @@ function tick(ts) {
   if (st.playing) autoScroll();
   updateTimeUI();
   showScreen();
+  renderOverlay();
   raf = requestAnimationFrame(tick);
 }
 
@@ -490,9 +726,10 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-/* ---------- Preview ekrani ---------- */
+/* ---------- Preview ekrani (video yo'q bo'lganda) ---------- */
 
 function showScreen(force = false) {
+  if (hasVideo()) return;
   const idx = activeScene(st.scenes, st.t);
   if (force || idx !== shownIdx) {
     shownIdx = idx;
@@ -533,6 +770,7 @@ function touched() {
   renderJson();
   updateTimeUI();
   showScreen(true);
+  renderOverlay();
 }
 
 function renderAll() {
@@ -543,6 +781,7 @@ function renderAll() {
   renderJson();
   updateTimeUI();
   showScreen(true);
+  renderOverlay();
 }
 
 /* ---------- Tab'lar ---------- */
@@ -559,8 +798,6 @@ document.querySelectorAll('.tab').forEach((btn) => {
 });
 
 /* ---------- Eksport va Streamlit'ga qaytarish ---------- */
-
-const exportObj = () => buildExport(st.scenes, st.audio);
 
 $('exportBtn').onclick = () => {
   const blob = new Blob([JSON.stringify(exportObj(), null, 2)], { type: 'application/json' });

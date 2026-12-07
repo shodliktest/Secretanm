@@ -29,9 +29,13 @@ def app_url(secrets_value: str = "") -> str:
     return (secrets_value or DEFAULT_APP_URL).rstrip("/") + "/"
 
 
-def editor_link(scenes: list, audio: dict | None = None, back: str = DEFAULT_APP_URL) -> str | None:
-    """Tahrir sahifasiga havola. URL juda uzun bo'lsa None (JSON fayl orqali ishlatiladi)."""
+def editor_link(scenes: list, audio: dict | None = None, back: str = DEFAULT_APP_URL,
+                manifest: dict | None = None) -> str | None:
+    """Tahrir sahifasiga havola. manifest — render qilingan video ustidagi matn joylari (ixtiyoriy).
+    URL juda uzun bo'lsa None (JSON fayl orqali ishlatiladi)."""
     payload = {"scenes": scenes or [], "audio": audio or {"speed": 1.0, "volume": 1.0, "offset": 0.0}}
+    if manifest:
+        payload["manifest"] = manifest
     token = pack_plan(json.dumps(payload, ensure_ascii=False))
     url = f"{EDITOR_URL}?plan={token}&back={back}"
     return url if len(url) <= MAX_URL else None
