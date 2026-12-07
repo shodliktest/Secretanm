@@ -8,6 +8,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import handoff
 from auto_doska import (
     apply_audio_settings,
     collect_groq_keys,
@@ -27,8 +28,32 @@ st.caption(
     "Audio va sahna JSON faylini yuklang. Video shu ssenariy bo'yicha, "
     "audio vaqtlariga moslab 9:16 formatda boʻr animatsiyali dars sifatida tayyorlanadi."
 )
+APP_URL = handoff.DEFAULT_APP_URL
+try:
+    APP_URL = handoff.app_url(str(st.secrets.get("APP_URL", "") or ""))
+except Exception:
+    pass
+
+# Tahrir sahifasidan qaytgan ssenariy (?plan=...): bir marta qo'llanadi, URL tozalanadi
+incoming = st.query_params.get("plan")
+if incoming and st.session_state.get("_plan_token") != incoming:
+    st.session_state["_plan_token"] = incoming
+    try:
+        incoming_text = handoff.unpack_plan(incoming)
+        json.loads(incoming_text)
+        st.session_state["scene_code"] = incoming_text
+        st.session_state["mode"] = "🎬 Video yaratish"
+        st.session_state["handoff_msg"] = (
+            "Tahrir sahifasidan ssenariy avtomatik yuklandi. Audioni yuklab, \"Rasmli\" yoki \"Rasmsiz video\" tugmasini bosing."
+        )
+    except Exception as exc:
+        st.session_state["handoff_msg"] = f"Tahrir sahifasidan ssenariyni o'qib bo'lmadi: {exc}"
+    st.query_params.clear()
+
 mode = st.radio("Rejim", ["🎬 Video yaratish", "🛠️ Studio (render oldidan tahrir)"],
-                horizontal=True, label_visibility="collapsed")
+                horizontal=True, label_visibility="collapsed", key="mode")
+if st.session_state.get("handoff_msg"):
+    st.success(st.session_state["handoff_msg"])
 
 secret_keys = []
 try:
@@ -79,8 +104,8 @@ scene_file = st.file_uploader(
 
 scene_code = st.text_area(
     "yoki JSON kodini shu yerga qo'lda kiriting / joylang",
-    value="",
     height=220,
+    key="scene_code",
     placeholder='{"title": "...", "scenes": [ {"start": 0.0, "end": 10.0, "title": "...", "blocks": [{"text": "...", "color": "white"}]} ]}',
     help="Fayl yuklangan bo'lsa, fayl ishlatiladi. Aks holda shu maydondagi kod.",
 )
@@ -106,6 +131,12 @@ if audio_cfg:
         f"Audio sozlamalari: tezlik x{audio_cfg['speed']}, ovoz x{audio_cfg['volume']}, "
         f"siljish {audio_cfg['offset']} s"
     )
+
+editor_href = handoff.editor_link(scene_plan or [], audio_cfg, back=APP_URL)
+if editor_href:
+    st.link_button("✏️ Versalda tahrirlash (ssenariy avtomatik ketadi)", editor_href)
+else:
+    st.caption("Ssenariy juda katta: tahrir sahifasida JSON faylni qo'lda yuklang.")
 
 uploaded = st.file_uploader(
     "2) Audio fayl (.wav, .mp3, .m4a, .ogg, .flac)",

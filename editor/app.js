@@ -1,6 +1,6 @@
 import {
   COLORS, DEFAULT_AUDIO, activeScene, buildExport, checks, normalizeAudio,
-  normalizeScene, parseInput, totalDuration,
+  normalizeScene, packPlan, parseInput, totalDuration, unpackPlan,
 } from './lib.js';
 
 let scenes = [];
@@ -179,3 +179,26 @@ $('copyBtn').onclick = async () => {
 };
 
 bindAudio();
+
+// Streamlit'dan kelgan ssenariy (?plan=...) va qaytish manzili (?back=...)
+const qp = new URLSearchParams(location.search);
+const backUrl = qp.get('back') || '';
+const planToken = qp.get('plan');
+$('backBtn').hidden = !backUrl;
+if (planToken) {
+  unpackPlan(planToken)
+    .then((text) => loadText(text))
+    .catch((err) => { $('loadMsg').textContent = `Streamlit'dan ssenariy o'qilmadi: ${err.message}`; });
+}
+
+$('backBtn').onclick = async () => {
+  const token = await packPlan(JSON.stringify(exportObj(), null, 0));
+  const url = new URL(backUrl);
+  url.searchParams.set('plan', token);
+  if (url.toString().length > 7000) {
+    $('exportMsg').textContent = "Ssenariy juda katta, URL orqali yuborib bo'lmadi: JSON yuklab olib Streamlit'ga yuklang.";
+    $('exportBtn').click();
+    return;
+  }
+  location.href = url.toString();
+};
