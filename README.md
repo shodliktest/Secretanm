@@ -76,3 +76,12 @@ Papka: `remotion-studio/`. Remotion Studio'da sahnalar matni, ranglari, audio te
 3. Tahrirlab bo'lgach, render qiling: `npm run render` yoki `export_lesson.py ... --render out/lesson.mp4`
 
 Eslatma: bu React shablon — doska (bo'r) animatsiyasining o'zi emas, balki matn va audio uchun tayyor kompozitsiya. Doska render dvigateli `doskada.py` bo'lib qoladi.
+
+## Tahrir sahifasi (Vercel) + render (Streamlit)
+Papka: `editor/` — freymvorksiz statik sahifa (HTML/CSS/JS, build kerak emas).
+- Sahnalar, matn, ranglar, rasm so'zi, audio tezligi/ovozi/siljishini tahrirlang; ko'rinishni vaqt bo'yicha ko'ring.
+- "JSON yuklab olish" — `tahrir_reja.json` (sahnalar + `audio` sozlamalari).
+- Streamlit ilovasida "🎬 Video yaratish" bo'limidagi JSON maydoniga shu faylni yuklang: audio sozlamalari avtomatik qo'llanadi va render chalk pipeline bilan bajariladi.
+
+Vercel'ga joylash: Vercel'da reponi import qiling, **Root Directory** = `editor`, Framework = Other, Build/Output sozlamasi bo'sh (statik).
+

@@ -2,12 +2,19 @@ import gc
 import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
 import streamlit as st
 
-from auto_doska import collect_groq_keys, parse_scene_plan, process_audio
+from auto_doska import (
+    apply_audio_settings,
+    collect_groq_keys,
+    parse_scene_plan,
+    process_audio,
+    read_audio_settings,
+)
 
 st.set_page_config(
     page_title="Doskada Qahramon — Audio dan Video",
@@ -79,15 +86,26 @@ scene_code = st.text_area(
 )
 
 scene_plan = None
+scene_text = ""
 try:
     if scene_file is not None:
-        scene_plan = parse_scene_plan(scene_file.getvalue().decode("utf-8"))
+        scene_text = scene_file.getvalue().decode("utf-8")
     elif scene_code.strip():
-        scene_plan = parse_scene_plan(scene_code)
+        scene_text = scene_code
+    if scene_text:
+        scene_plan = parse_scene_plan(scene_text)
     if scene_plan is not None:
         st.success(f"Ssenariy o'qildi: {len(scene_plan)} ta sahna.")
 except (ValueError, UnicodeDecodeError) as exc:
     st.error(f"Ssenariyda xato: {exc}")
+
+# Tahrir sahifasidan kelgan audio sozlamalari (tezlik, ovoz, siljish)
+audio_cfg = read_audio_settings(scene_text) if scene_plan is not None else None
+if audio_cfg:
+    st.info(
+        f"Audio sozlamalari: tezlik x{audio_cfg['speed']}, ovoz x{audio_cfg['volume']}, "
+        f"siljish {audio_cfg['offset']} s"
+    )
 
 uploaded = st.file_uploader(
     "2) Audio fayl (.wav, .mp3, .m4a, .ogg, .flac)",
@@ -122,6 +140,7 @@ if ready and (btn_img or btn_plain):
         safe_name = re.sub(r"[^\w.-]+", "_", uploaded.name)
         audio_path = tmp_dir / safe_name
         audio_path.write_bytes(uploaded.getbuffer())
+        render_audio, render_plan = audio_path, scene_plan
 
         out_mp4 = tmp_dir / f"{audio_path.stem}_tayyor.mp4"
         log_box = st.empty()
@@ -133,20 +152,24 @@ if ready and (btn_img or btn_plain):
 
         try:
             with st.spinner("Video tayyorlanmoqda, biroz kuting..."):
+                if scene_plan is not None and audio_cfg:
+                    render_audio, render_plan = apply_audio_settings(
+                        audio_path, scene_plan, audio_cfg, tmp_dir / "tahrir_audio.wav"
+                    )
                 final_mp4, json_path, spec = process_audio(
-                    audio_path=audio_path,
+                    audio_path=render_audio,
                     work_dir=tmp_dir / "work",
                     out_mp4=out_mp4,
                     sfx_volume=sfx_percent / 100.0,
                     crf=crf,
                     add_outro=add_outro,
                     progress_cb=on_progress,
-                    scene_plan=scene_plan,
+                    scene_plan=render_plan,
                     groq_api_keys=all_keys,
                     pixabay_key=pixabay_key,
                     images=use_images,
                 )
-        except (RuntimeError, ValueError) as exc:
+        except (RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
             # Streamlit Cloud oddiy xato matnini yashiradi — aniq sababni shu yerda ko'rsatamiz
             st.error(str(exc))
             st.stop()

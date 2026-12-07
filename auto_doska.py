@@ -1284,6 +1284,52 @@ def _process_audio_core(
     )
 
 
+def read_audio_settings(text: str) -> dict | None:
+    """Tahrir JSON ichidagi 'audio' bo'limini o'qiydi: {speed, volume, offset}. Yo'q bo'lsa None."""
+    import json as _json
+    try:
+        data = _json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    cfg = data.get("audio") if isinstance(data, dict) else None
+    if not isinstance(cfg, dict):
+        return None
+    try:
+        return {
+            "speed": min(2.0, max(0.5, float(cfg.get("speed", 1.0)))),
+            "volume": min(3.0, max(0.0, float(cfg.get("volume", 1.0)))),
+            "offset": min(30.0, max(0.0, float(cfg.get("offset", 0.0)))),
+        }
+    except (TypeError, ValueError):
+        return None
+
+
+def apply_audio_settings(audio_path: Path, plan: list, cfg: dict | None, out_path: Path):
+    """Audioga tezlik, ovoz va siljishni qo'llaydi. Sahna vaqtlari TAHRIR vaqtida (asl audio bo'yicha) berilgan deb hisoblanadi:
+    yangi vaqt = offset + eski_vaqt / speed. Sozlama yo'q bo'lsa audio va reja o'zgarmaydi."""
+    if not cfg or (cfg["speed"] == 1.0 and cfg["volume"] == 1.0 and cfg["offset"] == 0.0):
+        return audio_path, plan
+    speed, volume, offset = cfg["speed"], cfg["volume"], cfg["offset"]
+    filters = []
+    if speed != 1.0:
+        filters.append(f"atempo={speed:.4f}")
+    if volume != 1.0:
+        filters.append(f"volume={volume:.4f}")
+    if offset > 0:
+        filters.append(f"adelay={int(round(offset * 1000))}:all=1")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(audio_path),
+        "-af", ",".join(filters), "-c:a", "pcm_s16le", str(out_path),
+    ], check=True)
+    new_plan = []
+    for sc in plan:
+        s0 = offset + float(sc["start"]) / speed
+        s1 = offset + float(sc["end"]) / speed
+        new_plan.append({**sc, "start": round(s0, 2), "end": round(s1, 2)})
+    return out_path, new_plan
+
+
 def to_wav_16k(src: Path, dst: Path) -> Path:
     """Istalgan audioni mono 16 kHz PCM WAV ga aylantiradi (studio uchun: vaqt aniq kesiladi)."""
     subprocess.run([
