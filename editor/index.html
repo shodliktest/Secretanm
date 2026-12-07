@@ -3,70 +3,142 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Doska dars — tahrir</title>
+  <title>Doska dars — studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <h1>Doska dars — tahrir</h1>
-    <span class="hint">Tahrirlang, so'ng JSON yuklab oling va Streamlit ilovasida "Video yaratish"ga yuklang.</span>
+<div class="studio">
+
+  <header class="menubar">
+    <div class="brand"><span class="logo">▶</span><span>Doska dars</span><span class="muted">studio</span></div>
+    <div class="project">LessonVideo <span class="muted">· 1080×1920 · 30 fps</span></div>
+    <div class="actions">
+      <button id="backBtn" class="btn primary" hidden>↩ Streamlit'ga qaytarish</button>
+      <button id="exportBtn" class="btn">JSON yuklab olish</button>
+      <button id="copyBtn" class="btn ghost">Nusxalash</button>
+    </div>
   </header>
 
-  <main class="grid">
-    <section class="panel">
-      <h2>1. Ssenariy</h2>
-      <label for="pasteIn" class="msg">Qo'lda kiriting (JSON yoki sahnalar matni, Streamlit'dagidek):</label>
-      <textarea id="pasteIn" rows="8" placeholder="JSON yoki sahnalar matnini shu yerga joylang"></textarea>
-      <button id="loadBtn" class="btn">Yuklash</button>
-      <p class="msg small">Yoki faylni tanlang:</p>
+  <aside class="left">
+    <div class="tabs">
+      <button class="tab on" data-tab="scenes">Sahnalar</button>
+      <button class="tab" data-tab="source">Ssenariy</button>
+      <button class="tab" data-tab="audio">Audio</button>
+    </div>
+
+    <section class="tabpane" id="pane-scenes">
+      <div class="row">
+        <input type="search" id="search" placeholder="Sahnalarni qidirish…">
+        <button id="addScene" class="btn" title="Sahna qo'shish">+</button>
+      </div>
+      <ul id="sceneList" class="scene-list"></ul>
+    </section>
+
+    <section class="tabpane" id="pane-source" hidden>
+      <label class="lbl" for="pasteIn">Qo'lda kiriting (JSON yoki sahnalar matni)</label>
+      <textarea id="pasteIn" rows="16" placeholder="JSON yoki sahnalar matnini shu yerga joylang"></textarea>
+      <button id="loadBtn" class="btn primary wide">Yuklash</button>
+      <label class="lbl" for="fileIn">Yoki faylni tanlang</label>
       <input type="file" id="fileIn" accept=".json,application/json">
       <p id="loadMsg" class="msg"></p>
+    </section>
 
-      <h2>2. Audio sozlamalari</h2>
-      <label>Tezlik <output id="speedOut">1.00</output>x
-        <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1">
-      </label>
-      <label>Ovoz <output id="volOut">1.00</output>
-        <input type="range" id="volume" min="0" max="3" step="0.05" value="1">
-      </label>
-      <label>Siljish <output id="offOut">0.0</output> s
-        <input type="range" id="offset" min="0" max="30" step="0.1" value="0">
-      </label>
-      <p class="msg small">Sahna vaqtlari asl audio bo'yicha kiritiladi; Streamlit tezlik va siljishni o'zi hisoblaydi.</p>
-
-      <h2>3. Audioni tinglash (ixtiyoriy)</h2>
+    <section class="tabpane" id="pane-audio" hidden>
+      <label class="slider">Tezlik <output id="speedOut">1.00</output>x
+        <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1"></label>
+      <label class="slider">Ovoz <output id="volOut">1.00</output>
+        <input type="range" id="volume" min="0" max="3" step="0.05" value="1"></label>
+      <label class="slider">Siljish <output id="offOut">0.0</output> s
+        <input type="range" id="offset" min="0" max="30" step="0.1" value="0"></label>
+      <label class="lbl" for="audioIn">Audio fayl</label>
       <input type="file" id="audioIn" accept="audio/*">
       <audio id="player" controls preload="metadata"></audio>
-      <p class="msg small">Tinglash tezligi va ovozi shu yerda ham qo'llanadi (ovoz 1 dan oshmaydi).</p>
+      <p class="msg small">Sahna vaqtlari asl audio bo'yicha. Tezlik va siljishni Streamlit render paytida qo'llaydi.</p>
     </section>
+  </aside>
 
-    <section class="panel scenes-panel">
-      <div class="row between">
-        <h2>Sahnalar</h2>
-        <button id="addScene" class="btn">+ sahna</button>
+  <main class="center">
+    <div class="stage">
+      <div class="phone"><div id="screen" class="screen"></div></div>
+    </div>
+    <div class="transport">
+      <div class="tc">
+        <span id="timeOut" class="time">00:00.00</span>
+        <span id="frameOut" class="muted">kadr 0</span>
       </div>
-      <div id="scenes"></div>
-    </section>
-
-    <section class="panel">
-      <h2>Ko'rinish</h2>
-      <div class="phone">
-        <div id="screen" class="screen"></div>
+      <div class="ctrls">
+        <button id="toStart" title="Boshiga">⏮</button>
+        <button id="prevScene" title="Oldingi sahna">◀◀</button>
+        <button id="play" class="play" title="Ijro / pauza (Space)">▶</button>
+        <button id="nextScene" title="Keyingi sahna">▶▶</button>
+        <button id="toEnd" title="Oxiriga">⏭</button>
+        <button id="loopBtn" class="toggle" title="Takrorlash">⟲</button>
       </div>
-      <input type="range" id="scrub" min="0" max="10" step="0.1" value="0">
-      <p class="msg small"><span id="timeOut">0.0</span> s / <span id="totOut">0</span> s</p>
-
-      <h2>Tekshiruv</h2>
-      <ul id="checks" class="checks"></ul>
-
-      <h2>Eksport</h2>
-      <button id="exportBtn" class="btn primary">JSON yuklab olish</button>
-      <button id="copyBtn" class="btn">Nusxalash</button>
-      <button id="backBtn" class="btn primary" hidden>↩ Streamlit'ga qaytarish</button>
-      <p id="exportMsg" class="msg"></p>
-    </section>
+      <div class="tc end">
+        <span class="muted">Jami</span>
+        <span id="totOut" class="time">00:00.00</span>
+      </div>
+    </div>
   </main>
 
-  <script type="module" src="app.js"></script>
+  <aside class="right">
+    <div class="tabs">
+      <button class="tab on" data-tab="sel">Sahna</button>
+      <button class="tab" data-tab="checks">Tekshiruv <b id="checkCount" class="badge"></b></button>
+      <button class="tab" data-tab="json">JSON</button>
+    </div>
+
+    <section class="tabpane" id="pane-sel">
+      <div class="config">
+        <div><span>Kenglik</span><b>1080 px</b></div>
+        <div><span>Balandlik</span><b>1920 px</b></div>
+        <div><span>Kadr tezligi</span><b>30 fps</b></div>
+        <div><span>Davomiylik</span><b id="cfgDur">00:00.00</b></div>
+      </div>
+      <div id="propsBody"></div>
+    </section>
+
+    <section class="tabpane" id="pane-checks" hidden>
+      <ul id="checks" class="checks"></ul>
+    </section>
+
+    <section class="tabpane" id="pane-json" hidden>
+      <pre id="jsonOut" class="json"></pre>
+    </section>
+  </aside>
+
+  <section class="timeline">
+    <div class="tl-bar">
+      <span class="muted">Vaqt jadvali</span>
+      <span class="grow"></span>
+      <label class="zoom">Masshtab
+        <input type="range" id="zoom" min="20" max="200" step="5" value="60"></label>
+    </div>
+    <div class="tl-scroll" id="tlScroll">
+      <div class="tl-inner" id="tlInner">
+        <div class="row-track h-ruler">
+          <div class="track-label"></div>
+          <div class="lane" id="ruler"></div>
+        </div>
+        <div class="row-track h-bg">
+          <div class="track-label">AbsoluteFill</div>
+          <div class="lane" id="bgLane"></div>
+        </div>
+        <div class="row-track h-audio">
+          <div class="track-label">Audio</div>
+          <div class="lane" id="audioLane"><canvas id="wave"></canvas></div>
+        </div>
+        <div class="row-track h-seq">
+          <div class="track-label">Sequence</div>
+          <div class="lane" id="seqLane"></div>
+        </div>
+        <div id="playhead" class="playhead"></div>
+      </div>
+    </div>
+  </section>
+
+</div>
+<div id="toast" class="toast"></div>
+<script type="module" src="app.js"></script>
 </body>
 </html>
