@@ -34,6 +34,8 @@ const vid = $('vid');
 const qp = new URLSearchParams(location.search);
 const backUrl = qp.get('back') || '';   // Streamlit manzili (qaytish uchun)
 const planToken = qp.get('plan');       // Streamlit'dan kelgan ssenariy
+const srcUrl = qp.get('src') || '';     // Streamlit render qilgan video (Vercel Blob havolasi)
+const audUrl = qp.get('aud') || '';     // Tahrir uchun audio WAV (Vercel Blob havolasi)
 let raf = 0;
 let lastTs = 0;
 let drag = null;
@@ -95,11 +97,11 @@ $('fileIn').onchange = async (e) => {
 
 /* ---------- Video (render qilingan .mp4) ---------- */
 
-$('videoIn').onchange = (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  if (vid.getAttribute('src')) URL.revokeObjectURL(vid.getAttribute('src'));
-  vid.src = URL.createObjectURL(f);
+// Video manbasini ulaydi (fayl yoki URL). peaksBlob berilsa, to'lqin videoning o'z ovozidan olinadi
+function showVideo(src, peaksBlob) {
+  const old = vid.getAttribute('src');
+  if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+  vid.src = src;
   vid.onloadedmetadata = () => {
     if (Number.isFinite(vid.duration)) st.videoDur = vid.duration;
     vid.hidden = false;
@@ -107,9 +109,8 @@ $('videoIn').onchange = (e) => {
     renderLanes();
     updateTimeUI();
     renderOverlay();
-    // Audio bo'limida WAV yuklanmagan bo'lsa, to'lqinni videoning o'z ovozidan olamiz
-    if (!st.peaks) {
-      decodePeaks(f).then(() => {
+    if (peaksBlob && !st.peaks) {
+      decodePeaks(peaksBlob).then(() => {
         renderLanes();
         updateTimeUI();
       });
@@ -118,8 +119,29 @@ $('videoIn').onchange = (e) => {
   };
   vid.ontimeupdate = () => renderOverlay();
   vid.onended = () => pause();
+}
+
+$('videoIn').onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  showVideo(URL.createObjectURL(f), f);
   $('loadMsg').textContent = "Video yuklandi: matnni bosib tahrirlashingiz mumkin.";
 };
+
+// URL'dan to'lqin: CORS ruxsat bermasa jim o'tadi (video baribir ishlaydi)
+function peaksFromUrl(url) {
+  return fetch(url)
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.blob();
+    })
+    .then((b) => decodePeaks(b))
+    .then(() => {
+      renderLanes();
+      updateTimeUI();
+    })
+    .catch(() => {});
+}
 
 // Video ustidagi matn joylari: hozirgi vaqtda ko'rinib turgan bloklar bosiladigan bo'ladi
 function blockLabel(it) {
@@ -208,20 +230,26 @@ function syncAudio() {
 }
 ['speed', 'volume', 'offset'].forEach((id) => $(id).addEventListener('input', syncAudio));
 
-$('audioIn').onchange = async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  if (player.getAttribute('src')) URL.revokeObjectURL(player.getAttribute('src'));
-  player.src = URL.createObjectURL(f);
+// Audio manbasini ulaydi (fayl yoki URL). blob berilsa, to'lqin shu audiodan olinadi
+async function showAudio(src, blob) {
+  const old = player.getAttribute('src');
+  if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+  player.src = src;
   player.playbackRate = st.audio.speed;
   player.onloadedmetadata = () => {
     if (Number.isFinite(player.duration)) st.audioDur = player.duration;
     renderLanes();
     updateTimeUI();
   };
-  await decodePeaks(f);
+  if (blob) await decodePeaks(blob);
   renderLanes();
   updateTimeUI();
+}
+
+$('audioIn').onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  showAudio(URL.createObjectURL(f), f);
 };
 
 // To'lqin shakli uchun audio ma'lumotini bir marta o'qiydi
@@ -520,7 +548,7 @@ function drawWave(w) {
   c.height = 72;
   const g = c.getContext('2d');
   g.clearRect(0, 0, cw, 72);
-  if (!st.peaks || !hasAudio()) return;
+  if (!st.peaks) return;
   const xEnd = Math.min(cw, Math.round(st.audioDur * st.px));
   const pk = st.peaks;
   g.fillStyle = '#34d399';
@@ -828,6 +856,8 @@ $('backBtn').onclick = async () => {
   const token = await packPlan(JSON.stringify(exportObj(), null, 0));
   const url = new URL(backUrl);
   url.searchParams.set('plan', token);
+  // Tahrirlangan audio manzili: Streamlit qayta render qilganda shu fayldan foydalanadi
+  if (audUrl) url.searchParams.set('aud', audUrl);
   if (url.toString().length > 7000) {
     toast("Ssenariy juda katta: JSON yuklab olib Streamlit'ga yuklang.");
     $('exportBtn').click();
@@ -841,6 +871,18 @@ $('backBtn').onclick = async () => {
 $('backBtn').hidden = !backUrl;
 setAudioControls({ ...DEFAULT_AUDIO });
 renderAll();
+
+// Streamlit'dan kelgan video va audio (Vercel Blob havolalari)
+if (srcUrl) {
+  showVideo(srcUrl, null);
+  $('loadMsg').textContent = "Video Streamlit'dan yuklandi: matnni bosib tahrirlashingiz mumkin.";
+}
+if (audUrl) {
+  showAudio(audUrl, null);
+  peaksFromUrl(audUrl);
+} else if (srcUrl) {
+  peaksFromUrl(srcUrl);
+}
 
 if (planToken) {
   unpackPlan(planToken)
