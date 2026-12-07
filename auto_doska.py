@@ -1054,107 +1054,113 @@ def process_audio(
             cleanup_render_files(work_dir, keep=out_mp4)
 
 
-def _process_audio_core(
+def _normalize_plan(plan: list, total_dur: float) -> list:
+    """Sahnalarni vaqt bo'yicha tartiblaydi, ustma-ust tushganlarini tuzatadi, juda qisqalarini olib tashlaydi."""
+    plan.sort(key=lambda p: p["start"])
+    if not plan:
+        return []
+    plan[0]["start"] = 0.0
+    for k in range(1, len(plan)):
+        if plan[k]["start"] < plan[k - 1]["end"]:
+            plan[k]["start"] = plan[k - 1]["end"]
+    for p in plan:
+        p["end"] = min(p["end"], total_dur)
+    return [p for p in plan if p["end"] - p["start"] > 0.5]
+
+
+def _plan_from_grouped(grouped: list, total_dur: float) -> list:
+    """Groq bo'lmaganda: har bir audio segment bitta sahna (sarlavha — birinchi so'zlar, matn — oq rangda)."""
+    plan = []
+    for g in grouped:
+        text = clean_words(str(g.get("text", ""))).strip()
+        if not text:
+            continue
+        plan.append({
+            "start": float(g["start"]),
+            "end": float(g["end"]),
+            "title": " ".join(text.split()[:4]),
+            "blocks": [{"text": text, "color": "white"}],
+            "image": "",
+        })
+    return _normalize_plan(plan, total_dur)
+
+
+def analyze_audio(
     audio_path: Path,
-    work_dir: Path,
-    out_mp4: Path,
-    sfx_volume: float = 0.10,
-    crf: int = 26,
+    *,
     model_size: str = "base",
-    add_outro: bool = True,
+    language: str = "uz",
     groq_api_key: str = "",
     groq_api_keys: list[str] | None = None,
     use_groq_llm: bool = True,
-    progress_cb=None,
-    language: str = "uz",
     script_text: str | None = None,
-    scene_plan: list | None = None,
-    pixabay_key: str | None = None,
-    images: bool = True,
-):
-    """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
-
-    images: True bo'lsa sahnalarga Pixabay rasmlari qo'shiladi (kalit kerak); False bo'lsa rasmsiz chiqadi.
-
-    language: Whisper uchun qat'iy til kodi ("uz" yoki "en"). Avto-aniqlash ishlatilmaydi.
-    script_text: ixtiyoriy. Berilsa, Whisper matni o'rniga shu matn ishlatiladi,
-                 audio esa faqat vaqt belgilari uchun moslanadi.
-    """
-    if language not in SUPPORTED_LANGS:
-        raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
-    if images and not (pixabay_key or os.environ.get("PIXABAY_API_KEY", "")):
-        raise RuntimeError(
-            "Rasmli video uchun PIXABAY_API_KEY kerak (Streamlit Secrets'ga qo'shing). "
-            "Yoki 'Rasmsiz video' tugmasini bosing."
-        )
+    progress_cb=None,
+) -> dict:
+    """Audioni tahlil qiladi: lokal Whisper transkripsiyasi, so'ng sahna rejasi (Groq o'qituvchi yoki segmentlar).
+    Render qilmaydi — natijani (plan) studio'da tahrirlab, keyin render_plan() bilan render qilish mumkin."""
     def log(msg: str):
         if progress_cb:
             progress_cb(msg)
         else:
             print(msg)
 
-    out_dir = work_dir / "natija"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-
-    slug = re.sub(r"[^\w-]+", "_", audio_path.stem).strip("_") or "dars"
     total_dur = round(get_duration(str(audio_path)), 2)
-
     keys = list(groq_api_keys or [])
     for k in collect_groq_keys(groq_api_key):
         if k not in keys:
             keys.append(k)
 
-    use_llm = use_groq_llm
-    if scene_plan is not None:
-        log(f"[1/5] O'qituvchi sahna rejasi ishlatilmoqda ({len(scene_plan)} ta sahna). Whisper va LLM o'tkazib yuborildi.")
-        spec = plan_to_spec(scene_plan, total_dur, slug.replace("_", " ").title())
-        use_llm = False
+    sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
+    log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
+    segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
+    if sentences:
+        grouped = align_script(sentences, words, segments, total_dur)
+        log(f"[1/5] Matn audioga moslandi: {len(grouped)} ta gap, vaqtlari hisoblandi.")
     else:
-        sentences = split_script_sentences(script_text) if script_text and script_text.strip() else None
+        grouped = group_raw_segments(segments, total_dur)
 
-        # Transkripsiya doim lokal faster-whisper (standart model: base) orqali; Groq faqat ssenariy LLM uchun
-        log(f"[1/5] Lokal Whisper ({model_size}) orqali audio tahlil qilinmoqda ({total_dur} s)...")
-        segments, words = transcribe_local_raw(str(audio_path), model_size=model_size, language=language)
-
-        if sentences:
-            grouped = align_script(sentences, words, segments, total_dur)
-            log(f"[1/5] Matn audioga moslandi: {len(grouped)} ta gap, vaqtlari hisoblandi.")
-        else:
-            grouped = group_raw_segments(segments, total_dur)
-
-        title = slug.replace("_", " ").title()
-        teacher_plan = None
-        if keys:
-            try:
-                ordered = [active_key] + [k for k in keys if k != active_key] if active_key else keys
-                log("[2/5] Groq o'qituvchi rejimi: audio asosida sahna ssenariysi yozilmoqda...")
-                teacher_plan, _ = _run_with_key_rotation(
-                    ordered, lambda k: generate_teacher_plan(grouped, k, total_dur), log
-                )
-                log(f"[2/5] Ssenariy tayyor: {len(teacher_plan)} ta sahna (LLM).")
-            except Exception as exc:
-                log(f"Avtomatik ssenariy yozilmadi ({exc}), standart ssenariy ishlatiladi.")
-        if teacher_plan:
-            spec = plan_to_spec(teacher_plan, total_dur, title)
-            spec["_plan"] = teacher_plan  # o'qituvchi tahrir qilishi uchun (renderer uni e'tiborsiz qoldiradi)
-            use_llm = False
-        else:
-            spec = build_scenes_json(grouped, title, total_dur)
-    if keys and use_llm:
-        ordered_keys = [active_key] + [k for k in keys if k != active_key] if active_key else keys
+    plan, source = None, "segments"
+    if keys and use_groq_llm:
         try:
-            log("[2/5] Groq Llama 3.3 bilan doska matn va ikonkalari bezatilmoqda...")
-            spec, _ = _run_with_key_rotation(
-                ordered_keys, lambda k: enhance_scenes_with_groq(spec, k), log
-            )
+            log("[2/5] Groq o'qituvchi rejimi: audio asosida sahna ssenariysi yozilmoqda...")
+            plan, _ = _run_with_key_rotation(keys, lambda k: generate_teacher_plan(grouped, k, total_dur), log)
+            source = "llm"
+            log(f"[2/5] Ssenariy tayyor: {len(plan)} ta sahna (LLM).")
         except Exception as exc:
-            log(f"Groq bezak o'tkazib yuborildi ({exc}), standart ssenariy ishlatiladi.")
+            log(f"Avtomatik ssenariy yozilmadi ({exc}), standart ssenariy ishlatiladi.")
+            plan = None
+    if not plan:
+        plan = _plan_from_grouped(grouped, total_dur)
+        log(f"[2/5] Segmentlar bo'yicha ssenariy: {len(plan)} ta sahna.")
+    return {"plan": plan, "total_dur": total_dur, "source": source}
 
+
+def render_plan(
+    plan: list,
+    audio_path: Path,
+    work_dir: Path,
+    out_mp4: Path,
+    *,
+    total_dur: float,
+    title: str,
+    slug: str,
+    sfx_volume: float = 0.10,
+    crf: int = 26,
+    add_outro: bool = True,
+    images: bool = True,
+    pixabay_key: str = "",
+    log=print,
+):
+    """Sahna rejasini (plan) videoga aylantiradi: rasmlar, render, audio aralashtirish, outro."""
+    out_dir = work_dir / "natija"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    spec = plan_to_spec(plan, total_dur, title)
     apply_images(spec, enabled=images)
     if images:
         log("[2/5] Pixabay'dan rasmlar yuklanmoqda (3D/multfilm uslubi)...")
-        resolve_images(spec, work_dir / "images", pixabay_key or os.environ.get("PIXABAY_API_KEY", ""), log)
+        resolve_images(spec, work_dir / "images", pixabay_key, log)
     else:
         log("[2/5] Rasmsiz rejim: rasmlar chizilmaydi.")
     json_path = work_dir / "sahnalar.json"
@@ -1218,6 +1224,90 @@ def _process_audio_core(
 
     return out_mp4, json_path, spec
 
+
+def _process_audio_core(
+    audio_path: Path,
+    work_dir: Path,
+    out_mp4: Path,
+    sfx_volume: float = 0.10,
+    crf: int = 26,
+    model_size: str = "base",
+    add_outro: bool = True,
+    groq_api_key: str = "",
+    groq_api_keys: list[str] | None = None,
+    use_groq_llm: bool = True,
+    progress_cb=None,
+    language: str = "uz",
+    script_text: str | None = None,
+    scene_plan: list | None = None,
+    pixabay_key: str | None = None,
+    images: bool = True,
+):
+    """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
+
+    images: True bo'lsa sahnalarga Pixabay rasmlari qo'shiladi (kalit kerak); False bo'lsa rasmsiz chiqadi.
+    language: Whisper uchun qat'iy til kodi ("uz" yoki "en"). Avto-aniqlash ishlatilmaydi.
+    script_text: ixtiyoriy. Berilsa, Whisper matni o'rniga shu matn ishlatiladi.
+    scene_plan: tayyor sahna rejasi (berilsa transkripsiya va LLM o'tkazib yuboriladi).
+    """
+    if language not in SUPPORTED_LANGS:
+        raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
+    pixabay_key = pixabay_key or os.environ.get("PIXABAY_API_KEY", "")
+    if images and not pixabay_key:
+        raise RuntimeError(
+            "Rasmli video uchun PIXABAY_API_KEY kerak (Streamlit Secrets'ga qo'shing). "
+            "Yoki 'Rasmsiz video' tugmasini bosing."
+        )
+
+    def log(msg: str):
+        if progress_cb:
+            progress_cb(msg)
+        else:
+            print(msg)
+
+    slug = re.sub(r"[^\w-]+", "_", audio_path.stem).strip("_") or "dars"
+    total_dur = round(get_duration(str(audio_path)), 2)
+    if scene_plan is not None:
+        log(f"[1/5] O'qituvchi sahna rejasi ishlatilmoqda ({len(scene_plan)} ta sahna). Whisper va LLM o'tkazib yuborildi.")
+        plan = scene_plan
+    else:
+        plan = analyze_audio(
+            audio_path, model_size=model_size, language=language, groq_api_key=groq_api_key,
+            groq_api_keys=groq_api_keys, use_groq_llm=use_groq_llm, script_text=script_text,
+            progress_cb=progress_cb,
+        )["plan"]
+
+    return render_plan(
+        plan, audio_path, work_dir, out_mp4, total_dur=total_dur, title=slug.replace("_", " ").title(),
+        slug=slug, sfx_volume=sfx_volume, crf=crf, add_outro=add_outro, images=images,
+        pixabay_key=pixabay_key, log=log,
+    )
+
+
+def to_wav_16k(src: Path, dst: Path) -> Path:
+    """Istalgan audioni mono 16 kHz PCM WAV ga aylantiradi (studio uchun: vaqt aniq kesiladi)."""
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst),
+    ], check=True)
+    return dst
+
+
+def slice_wav(src: Path, start: float, end: float, dst: Path) -> Path:
+    """WAV faylning [start, end) oralig'ini yangi WAV fayl qilib saqlaydi."""
+    import wave
+    with wave.open(str(src), "rb") as wf:
+        sr, ch, sw, n = wf.getframerate(), wf.getnchannels(), wf.getsampwidth(), wf.getnframes()
+        a = max(0, int(start * sr))
+        b = min(n, int(end * sr))
+        wf.setpos(a)
+        frames = wf.readframes(max(0, b - a))
+    with wave.open(str(dst), "wb") as out:
+        out.setnchannels(ch)
+        out.setsampwidth(sw)
+        out.setframerate(sr)
+        out.writeframes(frames)
+    return dst
 
 def main():
     ap = argparse.ArgumentParser(description="Audio fayldan to'liq doska videosi yasash")
