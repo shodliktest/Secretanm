@@ -107,6 +107,13 @@ $('videoIn').onchange = (e) => {
     renderLanes();
     updateTimeUI();
     renderOverlay();
+    // Audio bo'limida WAV yuklanmagan bo'lsa, to'lqinni videoning o'z ovozidan olamiz
+    if (!st.peaks) {
+      decodePeaks(f).then(() => {
+        renderLanes();
+        updateTimeUI();
+      });
+    }
     if (!st.manifest) toast("Video yuklandi. Matnni bosib tahrirlash uchun Streamlit'dan qayta yuklab, oynani ochish kerak.");
   };
   vid.ontimeupdate = () => renderOverlay();
