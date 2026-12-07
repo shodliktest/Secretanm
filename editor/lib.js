@@ -83,3 +83,21 @@ export function activeScene(scenes, t) {
 export function totalDuration(scenes) {
   return scenes.reduce((m, s) => Math.max(m, s.end), 0);
 }
+
+// URL uchun: JSON -> gzip -> base64url (brauzer CompressionStream bilan; Python gzip+base64url bilan mos)
+export async function packPlan(text) {
+  const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export async function unpackPlan(token) {
+  let b64 = token.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const bin = atob(b64);
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).text();
+}

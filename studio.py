@@ -15,6 +15,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import handoff
 from auto_doska import (
     _normalize_plan,
     analyze_audio,
@@ -219,6 +220,9 @@ def render(all_keys: list, pixabay_key: str, sfx_percent: int, crf: int, add_out
     plan = state["plan"]
     ver = state["ver"]
     st.caption(f"Manba: {state['source']} · {len(plan)} sahna · audio {state['total']} s")
+    link = handoff.editor_link(_clean_plan(plan, state["total"]), None, back=handoff.DEFAULT_APP_URL)
+    if link:
+        st.link_button("✏️ Versalda tahrirlash (ssenariy avtomatik ketadi)", link)
 
     st.subheader("2) Sahnalarni tahrirlash")
     for i, sc in enumerate(plan):
