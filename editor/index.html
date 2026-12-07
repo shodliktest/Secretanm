@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Doska dars — tahrir</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Doska dars — tahrir</h1>
+    <span class="hint">Tahrirlang, so'ng JSON yuklab oling va Streamlit ilovasida "Video yaratish"ga yuklang.</span>
+  </header>
+
+  <main class="grid">
+    <section class="panel">
+      <h2>1. Ssenariy</h2>
+      <input type="file" id="fileIn" accept=".json,application/json">
+      <textarea id="pasteIn" rows="4" placeholder="yoki JSON matnini shu yerga joylang"></textarea>
+      <button id="loadBtn" class="btn">Yuklash</button>
+      <p id="loadMsg" class="msg"></p>
+
+      <h2>2. Audio sozlamalari</h2>
+      <label>Tezlik <output id="speedOut">1.00</output>x
+        <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1">
+      </label>
+      <label>Ovoz <output id="volOut">1.00</output>
+        <input type="range" id="volume" min="0" max="3" step="0.05" value="1">
+      </label>
+      <label>Siljish <output id="offOut">0.0</output> s
+        <input type="range" id="offset" min="0" max="30" step="0.1" value="0">
+      </label>
+      <p class="msg small">Sahna vaqtlari asl audio bo'yicha kiritiladi; Streamlit tezlik va siljishni o'zi hisoblaydi.</p>
+
+      <h2>3. Audioni tinglash (ixtiyoriy)</h2>
+      <input type="file" id="audioIn" accept="audio/*">
+      <audio id="player" controls preload="metadata"></audio>
+      <p class="msg small">Tinglash tezligi va ovozi shu yerda ham qo'llanadi (ovoz 1 dan oshmaydi).</p>
+    </section>
+
+    <section class="panel scenes-panel">
+      <div class="row between">
+        <h2>Sahnalar</h2>
+        <button id="addScene" class="btn">+ sahna</button>
+      </div>
+      <div id="scenes"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Ko'rinish</h2>
+      <div class="phone">
+        <div id="screen" class="screen"></div>
+      </div>
+      <input type="range" id="scrub" min="0" max="10" step="0.1" value="0">
+      <p class="msg small"><span id="timeOut">0.0</span> s / <span id="totOut">0</span> s</p>
+
+      <h2>Tekshiruv</h2>
+      <ul id="checks" class="checks"></ul>
+
+      <h2>Eksport</h2>
+      <button id="exportBtn" class="btn primary">JSON yuklab olish</button>
+      <button id="copyBtn" class="btn">Nusxalash</button>
+      <p id="exportMsg" class="msg"></p>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
