@@ -5,7 +5,8 @@ import {
 
 const LABEL_W = 120;        // track-label ustuni (style.css: --label-w)
 const FPS = 30;
-const CSS_COLOR = { white: '#f5f5f5', yellow: '#ffd54a', blue: '#5aa9ff', cyan: '#38bdf8', green: '#7ee787', red: '#ff6b6b' };
+// doskada.py COLORS bilan bir xil (bo'r ranglari)
+const CSS_COLOR = { white: '#eef0e8', yellow: '#fadc5c', blue: '#8cccfa', cyan: '#78e6f0', green: '#78f582', red: '#ff695f' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -493,21 +494,34 @@ document.addEventListener('keydown', (e) => {
 
 function showScreen(force = false) {
   const idx = activeScene(st.scenes, st.t);
-  if (!force && idx === shownIdx) return;
-  shownIdx = idx;
-  const sc = idx >= 0 ? st.scenes[idx] : null;
-  let html;
-  if (!st.scenes.length) {
-    html = '<div class="empty">Ssenariy yuklanmagan.<br>"Ssenariy" bo\'limidan kiriting.</div>';
-  } else if (sc) {
-    html = `<div class="scene-no">Sahna ${idx + 1} / ${st.scenes.length}</div>
-      <div class="t">${esc(sc.title)}</div>` +
-      sc.blocks.filter((b) => b.text.trim())
-        .map((b) => `<div class="b" style="color:${CSS_COLOR[b.color] || '#f5f5f5'}">${esc(b.text)}</div>`).join('');
-  } else {
-    html = '<div class="empty">Bu vaqtda sahna yo\'q</div>';
+  if (force || idx !== shownIdx) {
+    shownIdx = idx;
+    const sc = idx >= 0 ? st.scenes[idx] : null;
+    let html;
+    if (!st.scenes.length) {
+      html = '<div class="empty">Ssenariy yuklanmagan.<br>"Ssenariy" bo\'limidan kiriting.</div>';
+    } else if (sc) {
+      html = `<div class="scene-no">Sahna ${idx + 1} / ${st.scenes.length}</div>
+        <div class="board-t"><span class="t">${esc(sc.title)}</span></div>
+        <div class="board-b">${sc.blocks.filter((b) => b.text.trim())
+          .map((b) => `<div class="b" style="color:${CSS_COLOR[b.color] || '#eef0e8'}">${esc(b.text)}</div>`).join('')}</div>`;
+    } else {
+      html = '<div class="empty">Bu vaqtda sahna yo\'q</div>';
+    }
+    $('screen').innerHTML = html;
   }
-  $('screen').innerHTML = html;
+  if (idx >= 0) updateReveal(idx);
+}
+
+// Bo'r bilan yozilgandek: sarlavha, so'ng har bir blok chapdan o'ngga ochiladi (renderer bilan bir xil)
+function updateReveal(idx) {
+  const sc = st.scenes[idx];
+  const t = st.t - sc.start;
+  const title = $('screen').querySelector('.t');
+  if (title) title.style.setProperty('--p', clamp(t / 0.6, 0, 1).toFixed(3));
+  $('screen').querySelectorAll('.b').forEach((el, j) => {
+    el.style.setProperty('--p', clamp((t - 0.6 - j * 0.7) / 0.8, 0, 1).toFixed(3));
+  });
 }
 
 /* ---------- Umumiy yangilash ---------- */

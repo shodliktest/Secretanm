@@ -64,7 +64,7 @@ def main() -> int:
     ap.add_argument("--speed", type=float, default=1.0, help="Audio tezligi (1 = asl, 1.1 = 10%% tezroq)")
     ap.add_argument("--volume", type=float, default=1.0, help="Audio ovozi (1 = asl)")
     ap.add_argument("--offset", type=float, default=0.0, help="Audio boshlanish siljishi (s)")
-    ap.add_argument("--bg", default="#0f1f1a", help="Fon rangi")
+    ap.add_argument("--bg", default="#16251f", help="Fon rangi")
     ap.add_argument("--accent", default="#ffd54a", help="Sarlavha rangi")
     ap.add_argument("--render", default="", help="Berilsa, shu fayl nomiga render qiladi (mp4)")
     ap.add_argument("--browser", default="", help="Chrome/Chromium yo'li (ixtiyoriy)")
