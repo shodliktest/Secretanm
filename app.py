@@ -8,6 +8,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import blobstore
 import handoff
 from auto_doska import (
     apply_audio_settings,
@@ -39,16 +40,21 @@ except Exception:
 
 # Tahrir sahifasidan qaytgan ssenariy (?plan=...): bir marta qo'llanadi, URL tozalanadi
 incoming = st.query_params.get("plan")
+incoming_aud = st.query_params.get("aud")
 if incoming and st.session_state.get("_plan_token") != incoming:
     st.session_state["_plan_token"] = incoming
+    st.session_state.pop("return_audio", None)
     try:
         incoming_text = handoff.unpack_plan(incoming)
         json.loads(incoming_text)
         st.session_state["scene_code"] = incoming_text
         st.session_state["mode"] = "🎬 Video yaratish"
-        st.session_state["handoff_msg"] = (
-            "Tahrir sahifasidan ssenariy avtomatik yuklandi. Audioni yuklab, \"Rasmli\" yoki \"Rasmsiz video\" tugmasini bosing."
-        )
+        msg = "Tahrir sahifasidan ssenariy avtomatik yuklandi."
+        if incoming_aud:
+            # Tahrirlangan audio ham keldi: qayta render uchun fayl yuklash shart emas
+            st.session_state["return_audio"] = ("tahrir_audio.wav", blobstore.fetch_bytes(incoming_aud))
+            msg += " Tahrirlangan audio ham yuklandi."
+        st.session_state["handoff_msg"] = msg + " \"Rasmli\" yoki \"Rasmsiz video\" tugmasini bosing."
     except Exception as exc:
         st.session_state["handoff_msg"] = f"Tahrir sahifasidan ssenariyni o'qib bo'lmadi: {exc}"
     st.query_params.clear()
@@ -105,6 +111,15 @@ def render_plan_out(spec, render_plan, scene_plan):
     return [dict(p) for p in plan] if plan else None
 
 
+def _blob_token() -> str:
+    """Vercel Blob tokeni: Streamlit Secrets yoki muhit o'zgaruvchisi."""
+    try:
+        token = str(st.secrets.get("BLOB_READ_WRITE_TOKEN", "") or "")
+    except Exception:
+        token = ""
+    return token or os.environ.get("BLOB_READ_WRITE_TOKEN", "")
+
+
 def show_result(res):
     st.success(f"Video tayyor! ({res['scenes']} sahna, {res['duration']} s)")
     st.video(res["video"])
@@ -135,12 +150,38 @@ def show_result(res):
     if res.get("manifest"):
         payload["manifest"] = res["manifest"]
     plan_json = json.dumps(payload, ensure_ascii=False)
-    editor_href = handoff.editor_link(res["plan"], None, back=APP_URL, manifest=res.get("manifest"))
-    if editor_href:
-        st.link_button("✏️ Tahrir oynasini ochish (video ustida matn va audio)", editor_href,
-                       use_container_width=True)
+    blob_token = _blob_token()
+    if blob_token:
+        if st.button("🎬 Versalda tahrirlash (video va audio Versalga yuboriladi)",
+                     type="primary", use_container_width=True, key="send_editor"):
+            if not res.get("blob"):
+                with st.spinner("Video va audio Versalga yuklanmoqda..."):
+                    try:
+                        res["blob"] = {
+                            "video": blobstore.upload_public(blob_token, "doskada/video.mp4",
+                                                             res["video"], "video/mp4"),
+                            "audio": blobstore.upload_public(blob_token, "doskada/tahrir_audio.wav",
+                                                             res["audio"], "audio/wav"),
+                        }
+                    except Exception as exc:
+                        st.error(f"Versalga yuklab bo'lmadi: {exc}")
+        if res.get("blob"):
+            href = handoff.editor_link(res["plan"], None, back=APP_URL, manifest=res.get("manifest"),
+                                       src=res["blob"]["video"], aud=res["blob"]["audio"])
+            if href:
+                st.link_button("✏️ Tahrir oynasini ochish", href, use_container_width=True)
+                st.caption("Havola bo'yicha kirgan har kim videoni tahrirlaydi. Tahrirdan so'ng "
+                           "\"Streamlit'ga qaytarish\" bosilsa, shu sozlamalar bilan qayta render bo'ladi.")
+            else:
+                st.caption("Havola juda uzun: quyidagi JSON faylni tahrir sahifasida \"Yuklash\" orqali oching.")
     else:
-        st.caption("Tahrir havolasi juda uzun: quyidagi JSON faylni tahrir sahifasida \"Yuklash\" orqali oching.")
+        st.info("Videoni Versalga yuborish uchun Streamlit Secrets'ga BLOB_READ_WRITE_TOKEN qo'shing.")
+        editor_href = handoff.editor_link(res["plan"], None, back=APP_URL, manifest=res.get("manifest"))
+        if editor_href:
+            st.link_button("✏️ Tahrir oynasini ochish (video ustida matn va audio)", editor_href,
+                           use_container_width=True)
+        else:
+            st.caption("Tahrir havolasi juda uzun: quyidagi JSON faylni tahrir sahifasida \"Yuklash\" orqali oching.")
     st.download_button(
         label="📝 Ssenariy + video joylari (JSON, tahrir sahifasiga yuklash uchun)",
         data=plan_json.encode("utf-8"),
@@ -210,7 +251,10 @@ uploaded = st.file_uploader(
 if uploaded is not None:
     st.audio(uploaded)
 
-ready = uploaded is not None
+# Audio manbasi: yuklangan fayl yoki Versaldan qaytgan tahrirlangan audio
+ready = uploaded is not None or "return_audio" in st.session_state
+if uploaded is None and ready:
+    st.info("Versaldan qaytgan tahrirlangan audio ishlatiladi. Boshqa audio yuklasangiz, u ishlatiladi.")
 if uploaded is not None and scene_plan is None:
     if all_keys:
         st.info("JSON berilmadi: audio lokal Whisper (base) bilan tahlil qilinadi va ssenariy avtomatik yoziladi.")
@@ -232,9 +276,13 @@ if ready and (btn_img or btn_plain):
         st.stop()
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp_dir = Path(tmp_str)
-        safe_name = re.sub(r"[^\w.-]+", "_", uploaded.name)
+        if uploaded is not None:
+            src_name, src_bytes = uploaded.name, uploaded.getbuffer()
+        else:
+            src_name, src_bytes = st.session_state["return_audio"]
+        safe_name = re.sub(r"[^\w.-]+", "_", src_name)
         audio_path = tmp_dir / safe_name
-        audio_path.write_bytes(uploaded.getbuffer())
+        audio_path.write_bytes(src_bytes)
         render_audio, render_plan = audio_path, scene_plan
 
         out_mp4 = tmp_dir / f"{audio_path.stem}_tayyor.mp4"
