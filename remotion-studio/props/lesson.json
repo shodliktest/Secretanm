@@ -1,0 +1,55 @@
+{
+  "topic": "Used to",
+  "backgroundColor": "#0f1f1a",
+  "accentColor": "#ffd54a",
+  "durationSec": 20.5,
+  "audio": {
+    "file": "lesson_audio.wav",
+    "volume": 1.2,
+    "playbackRate": 1.1,
+    "offsetSec": 0.5
+  },
+  "scenes": [
+    {
+      "start": 0.0,
+      "end": 8.0,
+      "title": "Used to",
+      "blocks": [
+        {
+          "text": "I used to play football.",
+          "color": "cyan"
+        },
+        {
+          "text": "X I use to play",
+          "color": "red"
+        },
+        {
+          "text": "V I used to play",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "start": 8.0,
+      "end": 16.0,
+      "title": "Qoida",
+      "blocks": [
+        {
+          "text": "used to + verb",
+          "color": "yellow"
+        }
+      ]
+    },
+    {
+      "start": 16.0,
+      "end": 20.0,
+      "title": "Savol",
+      "blocks": [
+        {
+          "text": "Did you use to play?",
+          "color": "white"
+        }
+      ]
+    }
+  ]
+}
