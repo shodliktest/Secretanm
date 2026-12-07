@@ -65,3 +65,14 @@ Natija foydalanuvchi Desktop papkasiga `<nom>_tayyor.mp4` sifatida yoziladi.
 - **"👁 Sahnani ko'rish"** — bitta sahnani kichik render bilan oldindan ko'rish. **"🎬 Hammasini render qilish"** — tahrirlangan reja bilan to'liq video.
 - Matn va vaqt tekshiruvi: bo'sh sarlavha/blok, juda qisqa sahna, ustma-ust vaqt, uzun qator.
 - Tahrirlangan rejani JSON sifatida yuklab olish mumkin (keyingi safar tayyor ssenariy sifatida ishlatish uchun).
+
+## Remotion studio (sahnalarni vizual tahrirlash)
+Papka: `remotion-studio/`. Remotion Studio'da sahnalar matni, ranglari, audio tezligi (`playbackRate`), ovozi va siljishi "Default Props" panelidan tahrirlanadi.
+
+1. Sahna rejasini (JSON) va audioni Python bilan tayyorlang:
+   `python remotion-studio/export_lesson.py --plan sahna_reja.json --audio dars.wav --topic "Used to" --speed 1.0 --volume 1.0 --offset 0`
+2. Studio'ni ishga tushiring (birinchi marta: `npm install`):
+   `cd remotion-studio && npm run studio`
+3. Tahrirlab bo'lgach, render qiling: `npm run render` yoki `export_lesson.py ... --render out/lesson.mp4`
+
+Eslatma: bu React shablon — doska (bo'r) animatsiyasining o'zi emas, balki matn va audio uchun tayyor kompozitsiya. Doska render dvigateli `doskada.py` bo'lib qoladi.
