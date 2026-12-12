@@ -10,6 +10,7 @@ Usage:
 """
 
 import argparse
+import colorsys
 import json
 import math
 import os
@@ -22,6 +23,15 @@ from PIL import Image, ImageDraw, ImageFont
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_LOGO = os.path.join(SCRIPT_DIR, "branding", "shodlik_shorts_logo.jpg")
+
+# Vaqtlar (soniya)
+HOLD_END = 2.1       # markazda turish tugaydi (avval 1.1 edi)
+SPIN_END = 3.1       # 360 daraja aylanish tugaydi
+DOCK_END = 3.6       # burchakka tushish tugaydi
+GLEAM_PERIOD = 5.0   # burchakdagi yorug' chiziq har 5 soniyada o'tadi
+GLEAM_DUR = 0.6      # bitta yorug' chiziq o'tishi davomiyligi
+BORDER_CYCLE = 4.0   # chegara ranglari bir marta to'liq aylanadigan davr
+
 
 
 def ease_in_out(x: float) -> float:
@@ -90,6 +100,12 @@ def prepare_circular_logo(logo_path: str, size: int = 128) -> Image.Image:
     return out
 
 
+def border_rgb(t: float) -> tuple[int, int, int]:
+    """Chegara rangi doimiy o'zgarib turadi (rang doirasi bo'ylab)."""
+    r, g, b = colorsys.hsv_to_rgb((t / BORDER_CYCLE) % 1.0, 0.85, 1.0)
+    return int(r * 255), int(g * 255), int(b * 255)
+
+
 def render_badge_rgba(
     t: float,
     w: int,
@@ -110,13 +126,13 @@ def render_badge_rgba(
     start_x = w / 2.0
     start_y = h * 0.583
 
-    if t < 1.1:
+    if t < HOLD_END:
         bx, by, sc, ang, op, gleam_u = start_x, start_y, 1.0, 0.0, 245, -1.0
-    elif t < 2.1:
-        u = (t - 1.1) / 1.0
+    elif t < SPIN_END:
+        u = (t - HOLD_END) / (SPIN_END - HOLD_END)
         bx, by, sc, ang, op, gleam_u = start_x, start_y, 1.0, 360.0 * ease_in_out(u), 245, u
-    elif t < 2.6:
-        u = ease_in_out((t - 2.1) / 0.5)
+    elif t < DOCK_END:
+        u = ease_in_out((t - SPIN_END) / (DOCK_END - SPIN_END))
         bx = lerp(start_x, dock_x, u)
         by = lerp(start_y, dock_y, u)
         sc = lerp(1.0, 0.72, u)
@@ -124,7 +140,10 @@ def render_badge_rgba(
         op = int(lerp(245, 224, u))
         gleam_u = -1.0
     else:
-        bx, by, sc, ang, op, gleam_u = dock_x, dock_y, 0.72, 0.0, 224, -1.0
+        bx, by, sc, ang, op = dock_x, dock_y, 0.72, 0.0, 224
+        # Burchakda: har GLEAM_PERIOD sekundda yorug' chiziq o'tadi (logo ustidan ham)
+        phase = (t - DOCK_END) % GLEAM_PERIOD
+        gleam_u = phase / GLEAM_DUR if phase < GLEAM_DUR else -1.0
 
     sc_u = sc * base_unit
     f_sz = max(12, int(round(28 * sc_u)))
@@ -142,6 +161,9 @@ def render_badge_rgba(
     badge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     bd = ImageDraw.Draw(badge)
     bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bh // 2, fill=(18, 22, 32, op))
+    border_w = max(2, int(round(4 * sc_u)))
+    bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bh // 2,
+                         outline=border_rgb(t) + (255,), width=border_w)
 
     l_rot = logo_circ.resize((l_sz, l_sz), Image.Resampling.LANCZOS).rotate(-ang, resample=Image.Resampling.BILINEAR)
     badge.alpha_composite(l_rot, (pad_l, (bh - l_sz) // 2))
@@ -206,7 +228,6 @@ def apply_intro_to_video(
 
     frame_bytes = w * h * 3
     f_idx = 0
-    static_badge = None
 
     try:
         while True:
@@ -215,12 +236,7 @@ def apply_intro_to_video(
                 break
             t = f_idx / fps
             frame = Image.frombytes("RGB", (w, h), raw).convert("RGBA")
-            if t < 2.6 or static_badge is None:
-                badge, px, py = render_badge_rgba(t, w, h, logo_circ, handle, corner, font_resolved)
-                if t >= 2.6:
-                    static_badge = (badge, px, py)
-            else:
-                badge, px, py = static_badge
+            badge, px, py = render_badge_rgba(t, w, h, logo_circ, handle, corner, font_resolved)
             frame.alpha_composite(badge, (px, py))
             enc.stdin.write(frame.convert("RGB").tobytes())
             f_idx += 1
