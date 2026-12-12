@@ -1,3 +1,4 @@
+import base64
 import gc
 import json
 import os
@@ -5,9 +6,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 import blobstore
 import handoff
@@ -26,8 +29,39 @@ from auto_doska import (
 st.set_page_config(
     page_title="Doskada Qahramon — Audio dan Video",
     page_icon="🎬",
-    layout="centered",
+    layout="wide",
 )
+
+# Tahrir oynasi: editor/ papkasidagi HTML/JS/CSS Streamlit komponenti sifatida ishlaydi
+doska_editor = components.declare_component("doska_editor", path=str(Path(__file__).resolve().parent / "editor"))
+
+
+def _data_url(data: bytes, mime: str) -> str:
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+
+
+def embedded_editor(res):
+    """Render natijasini Streamlit ichidagi tahrir oynasida ochadi.
+    "Streamlit'ga qaytarish" bosilganda sozlamalar shu yerda qabul qilinadi."""
+    st.caption("Tahrir oynasi Streamlit ichida ochiladi. Tahrirdan so'ng \"↩ Streamlit'ga qaytarish\" bosing.")
+    value = doska_editor(
+        plan=handoff.pack_plan(json.dumps({"scenes": res["plan"], "manifest": res.get("manifest")},
+                                          ensure_ascii=False)),
+        src=_data_url(res["video"], "video/mp4"),
+        aud=_data_url(res["audio"], "audio/wav"),
+        frame_height=960,
+        key="doska_editor_" + str(res.get("id", "x")),
+        default=None,
+    )
+    if value and value != st.session_state.get("_editor_last"):
+        st.session_state["_editor_last"] = value
+        st.session_state["pending_scene_code"] = json.dumps(value, ensure_ascii=False)
+        st.session_state["returned_scene"] = json.dumps(value, ensure_ascii=False)
+        st.session_state["returned_skip_file"] = scene_file.file_id if scene_file is not None else None
+        st.session_state["return_audio"] = ("tahrir_audio.wav", res["audio"])
+        st.session_state["handoff_msg"] = ("Tahrirlangan sozlamalar Streamlit'ga qaytdi. "
+                                           "\"Rasmli\" yoki \"Rasmsiz video\" tugmasini bosing.")
+        st.rerun()
 
 st.title("🎬 Doskada Qahramon — Audio dan Video")
 st.caption(
@@ -60,6 +94,9 @@ if incoming and st.session_state.get("_plan_token") != incoming:
     except Exception as exc:
         st.session_state["handoff_msg"] = f"Tahrir sahifasidan ssenariyni o'qib bo'lmadi: {exc}"
     st.query_params.clear()
+
+if "pending_scene_code" in st.session_state:
+    st.session_state["scene_code"] = st.session_state.pop("pending_scene_code")
 
 mode = st.radio("Rejim", ["🎬 Video yaratish", "🛠️ Studio (render oldidan tahrir)"],
                 horizontal=True, label_visibility="collapsed", key="mode")
@@ -187,6 +224,7 @@ def show_result(res):
         return
     st.divider()
     st.subheader("✏️ Videoni tahrirlash")
+    embedded_editor(res)
     st.caption(
         "Tahrir oynasida: video ustidagi matnni bosib o'zgartiring; audioda bo'lak tanlab kesing, "
         "ovozini o'zgartiring yoki boshqa joyga ko'chiring. So'ng Streamlit'ga qaytarib qayta render qiling."
@@ -261,7 +299,13 @@ scene_code = st.text_area(
 scene_plan = None
 scene_text = ""
 try:
-    if scene_file is not None:
+    # Tahrir oynasidan qaytgan sozlamalar (EDL va boshqalar) keyingi renderda ustun turadi.
+    # Shu paytda yuklangan sahna fayli ularni bekor qilmaydi; yangi fayl yuklansa u ishlatiladi.
+    returned = st.session_state.get("returned_scene")
+    file_is_stale = scene_file is not None and scene_file.file_id == st.session_state.get("returned_skip_file")
+    if returned and (scene_file is None or file_is_stale):
+        scene_text = returned
+    elif scene_file is not None:
         scene_text = scene_file.getvalue().decode("utf-8")
     elif scene_code.strip():
         scene_text = scene_code
@@ -329,7 +373,7 @@ if ready and (btn_img or btn_plain):
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp_dir = Path(tmp_str)
         if uploaded is not None:
-            src_name, src_bytes = uploaded.name, uploaded.getbuffer()
+            src_name, src_bytes = uploaded.name, uploaded.getvalue()
         else:
             src_name, src_bytes = st.session_state["return_audio"]
         safe_name = re.sub(r"[^\w.-]+", "_", src_name)
@@ -381,7 +425,10 @@ if ready and (btn_img or btn_plain):
                 manifest_obj = json.loads(mf.read_text(encoding="utf-8"))
             except ValueError:
                 manifest_obj = None
+        st.session_state.pop("returned_scene", None)
+        st.session_state.pop("returned_skip_file", None)
         st.session_state["result"] = {
+            "id": uuid.uuid4().hex,
             "video": final_mp4.read_bytes(),
             "video_name": final_mp4.name,
             "scenes": len(spec["scenes"]),

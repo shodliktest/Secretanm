@@ -3,6 +3,7 @@ import {
   identityEdl, moveEdl, normalizeAudio, normalizeScene, packPlan, parseInput, totalDuration,
   unpackPlan,
 } from './lib.js';
+import { getParams, isEmbedded, sendValue, setHeight } from './embed.js';
 
 const LABEL_W = 120;        // track-label ustuni (style.css: --label-w)
 const FPS = 30;
@@ -31,7 +32,10 @@ const st = {
 
 const player = $('player');
 const vid = $('vid');
-const qp = new URLSearchParams(location.search);
+// Parametrlar: URL'dan (oddiy sahifa) yoki Streamlit komponent argumentlaridan (iframe)
+const params = await getParams();
+const qp = { get: (k) => (params[k] ?? null) };
+if (isEmbedded) setHeight(Number(params.frame_height) || 900);
 const backUrl = qp.get('back') || '';   // Streamlit manzili (qaytish uchun)
 const planToken = qp.get('plan');       // Streamlit'dan kelgan ssenariy
 const srcUrl = qp.get('src') || '';     // Streamlit render qilgan video (Vercel Blob havolasi)
@@ -853,6 +857,12 @@ $('copyBtn').onclick = async () => {
 };
 
 $('backBtn').onclick = async () => {
+  // Streamlit ichida: tahrirlangan sozlamalar to'g'ridan-to'g'ri Python'ga qaytadi
+  if (isEmbedded) {
+    sendValue(exportObj());
+    toast("Streamlit'ga yuborildi. Endi Rasmli yoki Rasmsiz video tugmasini bosing.");
+    return;
+  }
   const token = await packPlan(JSON.stringify(exportObj(), null, 0));
   const url = new URL(backUrl);
   url.searchParams.set('plan', token);
@@ -868,7 +878,7 @@ $('backBtn').onclick = async () => {
 
 /* ---------- Ishga tushirish ---------- */
 
-$('backBtn').hidden = !backUrl;
+$('backBtn').hidden = !(backUrl || isEmbedded);
 setAudioControls({ ...DEFAULT_AUDIO });
 renderAll();
 
