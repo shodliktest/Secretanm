@@ -10,7 +10,6 @@ Usage:
 """
 
 import argparse
-import colorsys
 import json
 import math
 import os
@@ -31,6 +30,7 @@ DOCK_END = 3.6       # burchakka tushish tugaydi
 GLEAM_PERIOD = 5.0   # burchakdagi yorug' chiziq har 5 soniyada o'tadi
 GLEAM_DUR = 0.6      # bitta yorug' chiziq o'tishi davomiyligi
 BORDER_CYCLE = 4.0   # chegara ranglari bir marta to'liq aylanadigan davr
+BORDER_SPIN = 2.0    # chegarada yorug' nuqta halqa bo'ylab bir marta aylanadigan davr
 
 
 
@@ -100,10 +100,38 @@ def prepare_circular_logo(logo_path: str, size: int = 128) -> Image.Image:
     return out
 
 
-def border_rgb(t: float) -> tuple[int, int, int]:
-    """Chegara rangi doimiy o'zgarib turadi (rang doirasi bo'ylab)."""
-    r, g, b = colorsys.hsv_to_rgb((t / BORDER_CYCLE) % 1.0, 0.85, 1.0)
-    return int(r * 255), int(g * 255), int(b * 255)
+def _hsv_np(h, s_, v):
+    """HSV -> RGB (0..1), massiv uchun."""
+    i = np.floor(h * 6).astype(int) % 6
+    f = h * 6 - np.floor(h * 6)
+    p = v * (1 - s_)
+    q = v * (1 - s_ * f)
+    t_ = v * (1 - s_ * (1 - f))
+    r = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [v, q, p, p, t_, v])
+    g = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [t_, v, v, q, p, p])
+    b = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [p, p, t_, v, v, q])
+    return r, g, b
+
+
+def ring_layer(t: float, bw: int, bh: int, width: int, alpha: int) -> Image.Image:
+    """Chegara halqasi: yorug' nuqta halqa bo'ylab doimiy aylanadi, ranglar ham aylanadi.
+    Halqaning qolgan qismi xira turadi, shuning uchun u bir xilda yonmaydi."""
+    mask_im = Image.new("L", (bw, bh), 0)
+    ImageDraw.Draw(mask_im).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bh // 2, outline=255, width=width)
+    mask = np.asarray(mask_im, dtype=np.float32) / 255.0
+    ys, xs = np.mgrid[0:bh, 0:bw].astype(np.float32)
+    ang = np.arctan2((ys - (bh - 1) / 2.0) / (bh / 2.0), (xs - (bw - 1) / 2.0) / (bw / 2.0))
+    hue = ((t / BORDER_CYCLE) + ang / (2.0 * np.pi)) % 1.0
+    spot = 2.0 * np.pi * (t / BORDER_SPIN)
+    d = np.angle(np.exp(1j * (ang - spot)))  # [-pi, pi] ga o'raydi
+    val = 0.3 + 0.7 * np.exp(-((d / 0.6) ** 2))
+    r, g, b = _hsv_np(hue, 0.85, val)
+    out = np.zeros((bh, bw, 4), dtype=np.uint8)
+    out[..., 0] = np.clip(r * 255, 0, 255).astype(np.uint8)
+    out[..., 1] = np.clip(g * 255, 0, 255).astype(np.uint8)
+    out[..., 2] = np.clip(b * 255, 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(mask * alpha, 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
 
 
 def render_badge_rgba(
@@ -162,8 +190,7 @@ def render_badge_rgba(
     bd = ImageDraw.Draw(badge)
     bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bh // 2, fill=(18, 22, 32, op))
     border_w = max(2, int(round(4 * sc_u)))
-    bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bh // 2,
-                         outline=border_rgb(t) + (255,), width=border_w)
+    badge.alpha_composite(ring_layer(t, bw, bh, border_w, 255), (0, 0))
 
     l_rot = logo_circ.resize((l_sz, l_sz), Image.Resampling.LANCZOS).rotate(-ang, resample=Image.Resampling.BILINEAR)
     badge.alpha_composite(l_rot, (pad_l, (bh - l_sz) // 2))
