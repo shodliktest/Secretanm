@@ -2,6 +2,7 @@ import gc
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -10,6 +11,7 @@ import streamlit as st
 
 import blobstore
 import handoff
+import shodlik_intro
 from auto_doska import (
     apply_audio_settings,
     apply_edl,
@@ -118,6 +120,56 @@ def _blob_token() -> str:
     except Exception:
         token = ""
     return token or os.environ.get("BLOB_READ_WRITE_TOKEN", "")
+
+
+def intro_section():
+    """Istalgan tayyor videoga @SHodlik_SHorts intro va burchak logosini qo'shish."""
+    st.divider()
+    st.subheader("🏷️ Logo va intro qo'shish (istalgan video)")
+    st.caption("Tayyor videoni yuklang: boshida aylanuvchi logo chiqadi, keyin account nomi bilan burchakka joylashadi.")
+    vid = st.file_uploader("Video (.mp4, .mov, .m4v)", type=["mp4", "mov", "m4v"], key="intro_in")
+    c1, c2 = st.columns(2)
+    handle = c1.text_input("Account / kanal nomi", value="@SHodlik_SHorts", key="intro_handle")
+    corner = c2.selectbox("Burchak", ["top-left", "top-right"],
+                          format_func=lambda c: "Chap yuqori" if c == "top-left" else "O'ng yuqori",
+                          key="intro_corner")
+    if vid is None:
+        return
+    if st.button("🏷️ Logo qo'shish", type="primary", use_container_width=True, key="intro_btn"):
+        if not shutil.which("ffmpeg"):
+            st.error("ffmpeg topilmadi: packages.txt da ffmpeg borligini tekshiring.")
+            return
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp_dir = Path(tmp_str)
+            src_path = tmp_dir / f"in{Path(vid.name).suffix.lower() or '.mp4'}"
+            src_path.write_bytes(vid.getbuffer())
+            out_path = tmp_dir / "branded.mp4"
+            try:
+                with st.spinner("Logo qo'shilmoqda. Uzun video uchun bir necha daqiqa kerak bo'lishi mumkin..."):
+                    shodlik_intro.apply_intro_to_video(
+                        str(src_path), str(out_path),
+                        handle=(handle or "").strip() or "@SHodlik_SHorts", corner=corner,
+                    )
+                st.session_state["branded"] = {
+                    "src": vid.name,
+                    "data": out_path.read_bytes(),
+                    "name": f"{Path(vid.name).stem}_logo.mp4",
+                }
+            except Exception as exc:
+                st.session_state.pop("branded", None)
+                st.error(f"Logo qo'shib bo'lmadi: {exc}")
+    branded = st.session_state.get("branded")
+    if branded and branded.get("src") == vid.name:
+        st.success("Logo qo'shildi.")
+        st.video(branded["data"])
+        st.download_button(
+            label="⬇️ Logo qo'shilgan videoni yuklab olish (.mp4)",
+            data=branded["data"],
+            file_name=branded["name"],
+            mime="video/mp4",
+            use_container_width=True,
+            key="dl_branded",
+        )
 
 
 def show_result(res):
@@ -345,3 +397,5 @@ if ready and (btn_img or btn_plain):
 
 if st.session_state.get("result"):
     show_result(st.session_state["result"])
+
+intro_section()
