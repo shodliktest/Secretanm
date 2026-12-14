@@ -22,6 +22,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_LOGO = os.path.join(SCRIPT_DIR, "branding", "shodlik_shorts_logo.jpg")
+# Intro va logo o'lchami: 10% kattaroq
+BADGE_SCALE = 1.10
 
 # Vaqtlar (soniya)
 HOLD_END = 2.1       # markazda turish tugaydi (avval 1.1 edi)
@@ -173,7 +175,7 @@ def render_badge_rgba(
         phase = (t - DOCK_END) % GLEAM_PERIOD
         gleam_u = phase / GLEAM_DUR if phase < GLEAM_DUR else -1.0
 
-    sc_u = sc * base_unit
+    sc_u = sc * base_unit * BADGE_SCALE
     f_sz = max(12, int(round(28 * sc_u)))
     f_b = load_font(font_path, f_sz)
 
