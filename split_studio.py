@@ -1,0 +1,343 @@
+"""📺 Video + subtitr doska: istalgan videoni yuqorida qoldirib, pastga doskada karaoke subtitr qo'shadi.
+
+Oqim: 1) video yuklash  2) subtitr (avto: Whisper + o'zbekcha tarjima, yoki JSON/SRT)  3) dizayn va ko'rish  4) render.
+Render va subtitr mantiqi: doskada-qahramon/scripts/split_doskada.py va split_subs.py.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import streamlit as st
+
+import split_subs as ss
+
+_SCRIPTS = Path(__file__).resolve().parent / "doskada-qahramon" / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+import split_doskada as sd  # noqa: E402
+
+KEY = "split_studio"
+SIZES = {"720x1280 — tez": "720x1280", "1080x1920 — Full HD": "1080x1920"}
+STYLES = {"Aniq (Inter)": "sans", "Qo'lyozma (doska)": "chalk"}
+FITS = {"Sig'dirish (to'liq ko'rinadi)": "fit", "To'ldirish (chetlari kesiladi)": "cover"}
+VIDEO_TYPES = ["mp4", "mov", "m4v", "webm", "mkv"]
+
+CSS = """
+<style>
+.sp-hero{padding:18px 22px;border-radius:18px;margin:4px 0 14px;
+ background:linear-gradient(135deg,#143325 0%,#1d4a35 55%,#26573f 100%);border:1px solid rgba(182,255,110,.28)}
+.sp-hero h2{margin:0 0 4px;font-size:1.35rem;color:#f4f7f1}
+.sp-hero p{margin:0;color:#b6dcc8;font-size:.93rem}
+.sp-chip{display:inline-block;padding:3px 11px;margin:0 6px 6px 0;border-radius:999px;font-size:.8rem;
+ background:rgba(182,255,110,.12);border:1px solid rgba(182,255,110,.35);color:#d7ffb0}
+</style>
+"""
+
+
+def _state() -> dict:
+    if KEY not in st.session_state:
+        st.session_state[KEY] = {
+            "work": None, "video": None, "sig": None, "info": None, "name": "",
+            "base": [], "cur": [], "ver": 0, "rend": None, "rend_sig": None, "result": None,
+        }
+    return st.session_state[KEY]
+
+
+def _fmt_time(sec: float) -> str:
+    m, s = divmod(int(round(sec)), 60)
+    return f"{m}:{s:02d}"
+
+
+def _reset_work(s: dict) -> Path:
+    if s["work"]:
+        shutil.rmtree(s["work"], ignore_errors=True)
+    s["work"] = tempfile.mkdtemp(prefix="split_")
+    return Path(s["work"])
+
+
+def _load_video(upload, s: dict) -> None:
+    sig = (upload.name, upload.size)
+    if s["sig"] == sig and s["video"] and Path(s["video"]).exists():
+        return
+    work = _reset_work(s)
+    ext = Path(upload.name).suffix.lower() or ".mp4"
+    dst = work / f"input{ext}"
+    dst.write_bytes(upload.getvalue())
+    try:
+        info = sd.ffprobe_info(str(dst))
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(work, ignore_errors=True)
+        s["work"] = None
+        st.error(f"Videoni o'qib bo'lmadi: {exc}")
+        st.stop()
+    s.update(sig=sig, video=str(dst), info=info, name=Path(upload.name).stem, base=[], cur=[],
+             ver=s["ver"] + 1, rend=None, rend_sig=None, result=None)
+
+
+# ───────────────────────────── 1-qadam: subtitrlar ─────────────────────────────
+
+def _design_params() -> dict:
+    ss_ = st.session_state
+    return {
+        "size": SIZES.get(ss_.get("sp_size", "720x1280 — tez"), "720x1280"),
+        "style": STYLES.get(ss_.get("sp_style", "Aniq (Inter)"), "sans"),
+        "fscale": float(ss_.get("sp_fscale", 1.0)),
+    }
+
+
+def _apply_items(s: dict, items: list) -> None:
+    s["base"] = items
+    s["cur"] = items
+    s["ver"] += 1
+    s["rend"] = s["rend_sig"] = None
+    s["result"] = None
+
+
+def _tab_subs(s: dict, all_keys: list) -> None:
+    has_keys = bool(all_keys)
+    c1, c2, c3 = st.columns([1, 1.2, 1.4])
+    lang = c1.selectbox("Videodagi til", list(ss.LANGS), format_func=lambda k: ss.LANGS[k], key="sp_lang")
+    engine_lbl = c2.radio(
+        "Nutqni matnga o'girish",
+        ["Groq (tez, kalit kerak)", "Lokal Whisper (kalitsiz, sekinroq)"],
+        index=0 if has_keys else 1, key="sp_engine",
+    )
+    engine = "groq" if engine_lbl.startswith("Groq") else "local"
+    translate = c3.checkbox("O'zbekchaga tarjima", value=has_keys and lang != "uz", key="sp_translate",
+                            disabled=(lang == "uz"), help="Groq kaliti kerak. Tarjima jadvalda tahrirlanadi.")
+    gloss = c3.checkbox("Muhim so'zlar ma'nosi (gloss)", value=True, key="sp_gloss_gen", disabled=not translate)
+    local_model = "base"
+    if engine == "local":
+        local_model = st.selectbox("Whisper modeli", ["tiny", "base", "small"], index=1, key="sp_local_model",
+                                   help="Katta model aniqroq, lekin sekinroq. Birinchi marta internetdan yuklanadi.")
+    if engine == "groq" and not has_keys:
+        st.warning("Groq kaliti yo'q: yon paneldagi maydonga kiriting yoki Secrets'ga qo'shing.")
+
+    if st.button("🎙️ Avto-subtitr yaratish", type="primary", use_container_width=True, key="sp_auto"):
+        bar = st.progress(0.0, text="Boshlanmoqda...")
+
+        def cb(frac, msg):
+            bar.progress(frac, text=msg)
+
+        try:
+            work = Path(s["work"])
+            raw = ss.transcribe_video(s["video"], float(s["info"]["duration"]), work / "audio", all_keys, lang,
+                                      engine, local_model, lambda f, m: cb(f * 0.6, m))
+            d = _design_params()
+            font, max_w = sd.display_metrics(d["size"], d["style"], d["fscale"])
+            items = ss.split_items_for_display(raw, font, max_w)
+            if translate and lang != "uz":
+                if all_keys:
+                    try:
+                        ss.translate_items(items, all_keys, lang, gloss, progress=lambda f, m: cb(0.6 + f * 0.4, m))
+                    except ss.SubtitleError as exc:
+                        st.warning(f"Tarjima bajarilmadi, matn saqlandi: {exc}")
+                else:
+                    st.warning("Tarjima uchun Groq kaliti kerak, faqat matn qo'yildi.")
+            _apply_items(s, items)
+            bar.progress(1.0, text=f"Tayyor: {len(items)} ta qator")
+        except ss.SubtitleError as exc:
+            bar.empty()
+            st.error(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            bar.empty()
+            st.error(f"Kutilmagan xato: {type(exc).__name__}: {exc}")
+
+    with st.expander("📂 Tayyor subtitr yuklash (JSON yoki SRT)"):
+        up = st.file_uploader("subs.json yoki .srt", type=["json", "srt"], key=f"sp_subs_up_{s['ver']}")
+        if up is not None and st.button("Yuklash", key="sp_subs_load"):
+            try:
+                text = up.getvalue().decode("utf-8-sig")
+                items = ss.parse_srt(text) if up.name.lower().endswith(".srt") else ss.items_from_json(json.loads(text))
+                if not items:
+                    raise ss.SubtitleError("Faylda subtitr topilmadi.")
+                _apply_items(s, items)
+                st.rerun()
+            except (ss.SubtitleError, ValueError) as exc:
+                st.error(f"Faylni o'qib bo'lmadi: {exc}")
+
+    if not s["base"]:
+        st.info("Subtitrlar hali yo'q. «Avto-subtitr» tugmasini bosing, fayl yuklang yoki jadvalga qator qo'shing.")
+        with st.expander("➕ Bo'sh jadval yaratish"):
+            if st.button("Bitta qator bilan boshlash", key="sp_blank"):
+                _apply_items(s, [{"start": 0.0, "end": min(3.0, float(s["info"]["duration"])), "en": "Hello!",
+                                  "uz": "Salom!", "gloss": {}}])
+                st.rerun()
+        s["cur"] = []
+        return
+
+    st.caption("Jadvalda matn, vaqt va tarjimani tahrirlang. Qator qo'shish: pastdagi bo'sh qator. "
+               "So'z ma'nolari: `put=solmoq; oil=yog'`.")
+    edited = st.data_editor(
+        ss.rows_from_items(s["base"]), num_rows="dynamic", use_container_width=True, hide_index=True,
+        key=f"sp_table_{s['ver']}", height=min(520, 60 + 36 * max(4, len(s["base"]))),
+        column_config={
+            "id": None,
+            "start": st.column_config.NumberColumn("Boshi (s)", min_value=0.0, step=0.05, format="%.2f", width="small"),
+            "end": st.column_config.NumberColumn("Oxiri (s)", min_value=0.0, step=0.05, format="%.2f", width="small"),
+            "en": st.column_config.TextColumn("Matn", width="large"),
+            "uz": st.column_config.TextColumn("O'zbekcha tarjima", width="large"),
+            "gloss": st.column_config.TextColumn("So'z ma'nolari", width="medium"),
+        },
+    )
+    records = edited.to_dict("records") if hasattr(edited, "to_dict") else list(edited)
+    s["cur"] = ss.items_from_rows(records, s["base"])
+    n_missing = sum(1 for it in s["cur"] if not it["uz"])
+    bits = [f"{len(s['cur'])} ta qator"]
+    if n_missing and lang != "uz":
+        bits.append(f"{n_missing} tasida tarjima yo'q")
+    st.caption(" · ".join(bits))
+    d1, d2 = st.columns(2)
+    d1.download_button("⬇️ subs.json", ss.dump_json(s["cur"], s["name"]).encode("utf-8"),
+                       file_name=f"{s['name']}_subs.json", mime="application/json", use_container_width=True)
+    d2.download_button("⬇️ .srt", ss.to_srt(s["cur"]).encode("utf-8"), file_name=f"{s['name']}.srt",
+                       mime="application/x-subrip", use_container_width=True)
+
+
+# ───────────────────────────── 2-qadam: dizayn va ko'rish ─────────────────────────────
+
+def _design_controls() -> dict:
+    c1, c2 = st.columns(2)
+    size_lbl = c1.selectbox("Chiqish o'lchami", list(SIZES), key="sp_size")
+    style_lbl = c2.selectbox("Shrift uslubi", list(STYLES), key="sp_style")
+    fscale = st.slider("Matn kattaligi", 0.8, 1.4, 1.0, 0.05, key="sp_fscale")
+    c3, c4 = st.columns(2)
+    wframe = c3.slider("Video oynasi balandligi (%)", 28, 56, 40, 1, key="sp_wframe",
+                       help="Kichikroq oyna = pastda subtitrga ko'proq joy.")
+    fit_lbl = c4.selectbox("Videoni joylash", list(FITS), key="sp_fit")
+    c5, c6, c7 = st.columns(3)
+    gloss = c5.checkbox("So'z ma'nolari", value=True, key="sp_gloss")
+    avatar = c6.checkbox("Avatar belgisi", value=True, key="sp_avatar")
+    fps = c7.selectbox("FPS", [30, 24], key="sp_fps")
+    with st.expander("🎬 Intro va outro", expanded=False):
+        i1, i2 = st.columns(2)
+        intro = i1.slider("Intro (s)", 0.0, 4.0, 2.2, 0.1, key="sp_intro")
+        outro = i2.slider("Outro (s)", 0.0, 8.0, 4.5, 0.5, key="sp_outro")
+        title = st.text_input("Intro sarlavhasi", "Ingliz tilini o‘rganamiz!", key="sp_title")
+        sub = st.text_input("Intro izohi", "Video + oʻzbekcha karaoke subtitrlar", key="sp_sub")
+        handle = st.text_input("Outro'dagi kanal nomi", "@SHodlikai", key="sp_handle")
+    return {
+        "size": SIZES[size_lbl], "style": STYLES[style_lbl], "fscale": fscale, "wframe": wframe / 100.0,
+        "fit": FITS[fit_lbl], "gloss": gloss, "avatar": avatar, "fps": int(fps), "intro": float(intro),
+        "outro": float(outro), "title": title, "sub": sub, "handle": handle.strip() or "@SHodlikai",
+    }
+
+
+def _get_renderer(s: dict, p: dict):
+    sig = json.dumps([s["video"], s["cur"], {k: p[k] for k in
+                      ("size", "style", "fscale", "wframe", "fit", "gloss", "avatar", "title", "sub", "handle")}],
+                     sort_keys=True, ensure_ascii=False, default=str)
+    if s["rend"] is not None and s["rend_sig"] == sig:
+        return s["rend"], s["info"]
+    segs = sd.segments_from_items(s["cur"])
+    if not segs:
+        return None, None
+    rend, info = sd.prepare(s["video"], segs, p["size"], p["style"], p["gloss"], p["avatar"], 34, p["wframe"],
+                            p["fit"], p["fscale"], p["title"], p["sub"], p["handle"])
+    s["rend"], s["rend_sig"] = rend, sig
+    return rend, info
+
+
+def _tab_design(s: dict) -> dict:
+    left, right = st.columns([1, 1.05], gap="large")
+    with left:
+        p = _design_controls()
+    with right:
+        if not s["cur"]:
+            st.info("Ko'rish uchun avval «Subtitrlar» bo'limida kamida bitta qator kiriting.")
+            return p
+        dur = float(s["info"]["duration"])
+        phase_lbl = st.radio("Kadr", ["Asosiy", "Intro", "Outro"], horizontal=True, key="sp_phase",
+                             label_visibility="collapsed")
+        t = 0.0
+        if phase_lbl == "Asosiy":
+            first = float(s["cur"][0]["start"])
+            t = st.slider("Vaqt (s)", 0.0, max(0.2, dur), min(dur, first + 0.5), 0.1, key="sp_t")
+        try:
+            rend, info = _get_renderer(s, p)
+            if rend is None:
+                st.info("Yaroqli subtitr qatori yo'q.")
+                return p
+            img = sd.render_preview(s["video"], rend, t, {"Asosiy": "main", "Intro": "intro", "Outro": "outro"}[phase_lbl])
+            st.image(img, use_container_width=True)
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Ko'rishda xato: {type(exc).__name__}: {exc}")
+    return p
+
+
+# ───────────────────────────── 3-qadam: render ─────────────────────────────
+
+def _tab_render(s: dict, p: dict, crf: int) -> None:
+    if not s["cur"]:
+        st.info("Render uchun subtitr kerak.")
+        return
+    dur = float(s["info"]["duration"])
+    total = p["intro"] + dur + p["outro"]
+    w, h = sd.parse_size(p["size"])
+    st.markdown(
+        f"<span class='sp-chip'>{w}×{h}</span><span class='sp-chip'>{p['fps']} fps</span>"
+        f"<span class='sp-chip'>jami ≈ {_fmt_time(total)}</span><span class='sp-chip'>{len(s['cur'])} qator</span>"
+        f"<span class='sp-chip'>CRF {crf}</span>", unsafe_allow_html=True)
+    if dur > 600:
+        st.warning("Video 10 daqiqadan uzun: render bir necha daqiqa olishi mumkin, sahifani yopmang.")
+    brand = st.checkbox("🏷️ Oxirida @SHodlik_SHorts logo-introsini ham qo'shish", value=False, key="sp_brand",
+                        help="Burchakda aylanuvchi logo belgisi. Render vaqti ikki barobar ortadi.")
+    if st.button("🎬 Videoni render qilish", type="primary", use_container_width=True, key="sp_render"):
+        bar = st.progress(0.0, text="Tayyorlanmoqda...")
+        try:
+            rend, info = _get_renderer(s, p)
+            out = Path(s["work"]) / "natija.mp4"
+            sd.render_video(s["video"], rend, info, str(out), p["fps"], p["intro"], p["outro"], crf, "fast",
+                            lambda f, m: bar.progress(min(1.0, f * (0.6 if brand else 1.0)), text=m))
+            final = out
+            if brand:
+                import shodlik_intro
+
+                bar.progress(0.65, text="Logo-intro qo'shilmoqda...")
+                final = Path(s["work"]) / "natija_logo.mp4"
+                shodlik_intro.apply_intro_to_video(str(out), str(final))
+            data = final.read_bytes()
+            s["result"] = {"data": data, "name": f"{s['name']}_doska.mp4"}
+            bar.progress(1.0, text="Tayyor")
+        except Exception as exc:  # noqa: BLE001
+            bar.empty()
+            st.error(f"Render xatosi: {type(exc).__name__}: {exc}")
+    res = s.get("result")
+    if res:
+        st.video(res["data"])
+        st.download_button(f"⬇️ MP4 yuklab olish ({len(res['data']) / 1e6:.1f} MB)", res["data"],
+                           file_name=res["name"], mime="video/mp4", type="primary", use_container_width=True,
+                           key="sp_dl")
+
+
+# ───────────────────────────── kirish nuqtasi ─────────────────────────────
+
+def render(all_keys: list, crf: int = 25) -> None:
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown(
+        "<div class='sp-hero'><h2>📺 Video + subtitr doska</h2>"
+        "<p>Istalgan videoni yuklang: yuqorida video, pastda doskada karaoke subtitr va o'zbekcha tarjima. "
+        "Intro va obuna outrosi bilan.</p></div>", unsafe_allow_html=True)
+    s = _state()
+    up = st.file_uploader("1 · Videoni yuklang", type=VIDEO_TYPES, key="sp_upload")
+    if up is None:
+        st.info("MP4, MOV, M4V, WEBM yoki MKV yuklang (200 MB gacha).")
+        return
+    _load_video(up, s)
+    info = s["info"]
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Davomiyligi", _fmt_time(info["duration"]))
+    m2.metric("O'lchami", f"{info['width']}×{info['height']}")
+    m3.metric("Ovoz", "bor" if info["has_audio"] else "yo'q")
+    m4.metric("Hajmi", f"{up.size / 1e6:.1f} MB")
+    t1, t2, t3 = st.tabs(["2 · Subtitrlar", "3 · Dizayn va ko'rish", "4 · Render"])
+    with t1:
+        _tab_subs(s, all_keys)
+    with t2:
+        p = _tab_design(s)
+    with t3:
+        _tab_render(s, p, crf)

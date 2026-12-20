@@ -1,0 +1,5 @@
+numpy
+pillow
+fonttools
+# Ixtiyoriy: videodan avtomatik offline subtitr chiqarish uchun quyidagi qatordan '#' ni olib tashlang:
+# faster-whisper
