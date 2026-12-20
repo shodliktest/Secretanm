@@ -1,0 +1,56 @@
+{
+  "topic": "Kitchen verbs",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 3.4,
+      "en": "I put oil in the pan.",
+      "uz": "Men tovaga yogʻ solaman.",
+      "gloss": {
+        "put": "solmoq",
+        "oil": "yogʻ",
+        "pan": "tova"
+      }
+    },
+    {
+      "start": 3.4,
+      "end": 6.8,
+      "en": "I peel an onion.",
+      "uz": "Men piyoz archaman.",
+      "gloss": {
+        "peel": "archmoq",
+        "onion": "piyoz"
+      }
+    },
+    {
+      "start": 6.8,
+      "end": 10.2,
+      "en": "I crack an egg.",
+      "uz": "Men tuxum chaqaman.",
+      "gloss": {
+        "crack": "chaqmoq",
+        "egg": "tuxum"
+      }
+    },
+    {
+      "start": 10.2,
+      "end": 13.4,
+      "en": "I add salt.",
+      "uz": "Men tuz qoʻshaman.",
+      "gloss": {
+        "add": "qoʻshmoq",
+        "salt": "tuz"
+      }
+    },
+    {
+      "start": 13.4,
+      "end": 16.8,
+      "en": "I taste the food.",
+      "uz": "Men ovqatning taʼmini tatib koʻraman.",
+      "gloss": {
+        "taste": "tatimoq",
+        "food": "ovqat"
+      }
+    }
+  ]
+}

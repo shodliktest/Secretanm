@@ -98,7 +98,7 @@ if incoming and st.session_state.get("_plan_token") != incoming:
 if "pending_scene_code" in st.session_state:
     st.session_state["scene_code"] = st.session_state.pop("pending_scene_code")
 
-mode = st.radio("Rejim", ["🎬 Video yaratish", "🛠️ Studio (render oldidan tahrir)"],
+mode = st.radio("Rejim", ["🎬 Video yaratish", "🛠️ Studio (render oldidan tahrir)", "📺 Video + subtitr doska"],
                 horizontal=True, label_visibility="collapsed", key="mode")
 if st.session_state.get("handoff_msg"):
     st.success(st.session_state["handoff_msg"])
@@ -137,6 +137,11 @@ with st.sidebar:
     add_outro = st.checkbox("@SHodlikai avatari va 5s outro qoʻshish", value=True)
 
 all_keys = collect_groq_keys(groq_input, extra_dict=st.secrets if secret_keys else None)
+
+if mode.startswith("📺"):
+    import split_studio
+    split_studio.render(all_keys=all_keys, crf=crf)
+    st.stop()
 
 if mode.startswith("🛠️"):
     import studio
