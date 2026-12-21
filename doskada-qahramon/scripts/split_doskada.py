@@ -379,10 +379,12 @@ class Layout:
     vy: int
     vw: int
     vh: int
-    fit: str  # "fit" | "cover"
+    fit: str  # "fit" | "cover" | "blur"
     sub_top: int
     sub_h: int
     margin: int
+    iw: int = 0  # blur rejimida: oyna ichidagi asosiy video o'lchami
+    ih: int = 0
 
 
 def _even(v: float) -> int:
@@ -398,8 +400,17 @@ def compute_layout(
     box_w = out_w - margin * 2
     box_h = _even(out_h * max_height_frac)
     aspect = src_w / src_h
+    iw = ih = 0
     if fit == "cover":
         vw, vh = box_w, box_h
+    elif fit == "blur":
+        vw, vh = box_w, box_h
+        iw = box_w
+        ih = iw / aspect
+        if ih > box_h:
+            ih = box_h
+            iw = ih * aspect
+        iw, ih = _even(iw), _even(ih)
     else:
         vw = box_w
         vh = vw / aspect
@@ -410,13 +421,17 @@ def compute_layout(
     vx = (out_w - vw) // 2
     vy = int(round(margin * 1.15))
     sub_top = vy + vh + int(46 * scale)
-    return Layout(out_w, out_h, scale, vx, vy, vw, vh, fit, sub_top, out_h - sub_top - int(44 * scale), margin)
+    return Layout(out_w, out_h, scale, vx, vy, vw, vh, fit, sub_top, out_h - sub_top - int(44 * scale), margin, iw, ih)
 
 
 def video_filter(lay: Layout) -> str:
     if lay.fit == "cover":
         return (f"scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
                 f"crop={lay.vw}:{lay.vh},setsar=1")
+    if lay.fit == "blur":
+        return (f"split[bg][fg];[bg]scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
+                f"crop={lay.vw}:{lay.vh},boxblur=24:3,eq=brightness=-0.14:saturation=0.85[bgb];"
+                f"[fg]scale={lay.iw}:{lay.ih}[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1")
     return f"scale={lay.vw}:{lay.vh},setsar=1"
 
 
@@ -969,7 +984,8 @@ def main() -> None:
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--video-margin", type=int, default=34, help="Chap/o'ng/tepa bo'shliq (px, 720p asosida)")
     ap.add_argument("--window-height", type=float, default=0.40, help="Video oynasining maksimal balandligi (ekran ulushi)")
-    ap.add_argument("--fit", choices=["fit", "cover"], default="fit", help="fit = sig'dirish, cover = to'ldirib kesish")
+    ap.add_argument("--fit", choices=["fit", "cover", "blur"], default="fit",
+                    help="fit = sig'dirish (tor oyna), cover = to'ldirib kesish, blur = aniq balandlik + xira fon")
     ap.add_argument("--intro", type=float, default=2.2)
     ap.add_argument("--outro", type=float, default=4.5)
     ap.add_argument("--title", default="Ingliz tilini o‘rganamiz!", help="Intro sarlavhasi")
