@@ -78,6 +78,7 @@ def _load_video(upload, s: dict) -> None:
         s["work"] = None
         st.error(f"Videoni o'qib bo'lmadi: {exc}")
         st.stop()
+    st.session_state.update(sp_cx=0, sp_cy=0, sp_cw=100, sp_ch=100)
     s.update(sig=sig, video=str(dst), info=info, name=Path(upload.name).stem, base=[], cur=[],
              ver=s["ver"] + 1, rend=None, rend_sig=None, result=None)
 
@@ -235,9 +236,66 @@ def _design_controls() -> dict:
     }
 
 
+def _set_crop(x: float, y: float, w: float, h: float) -> None:
+    st.session_state.update(sp_cx=int(round(x)), sp_cy=int(round(y)), sp_cw=int(round(w)), sp_ch=int(round(h)))
+
+
+def _preset_crop(kind: str, info: dict) -> None:
+    sw, sh = float(info["width"]), float(info["height"])
+    if kind == "full":
+        _set_crop(0, 0, 100, 100)
+    elif kind in ("9:16", "1:1", "4:5"):
+        a, b = {"9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5)}[kind]
+        ratio = a / b
+        w, h = (ratio * sh / sw, 1.0) if ratio * sh <= sw else (1.0, sw / (ratio * sh))
+        _set_crop((1 - w) * 50, (1 - h) * 50, w * 100, h * 100)
+    elif kind == "top":
+        _set_crop(0, 0, 100, 50)
+    elif kind == "bottom":
+        _set_crop(0, 50, 100, 50)
+    elif kind == "left":
+        _set_crop(0, 0, 50, 100)
+    elif kind == "right":
+        _set_crop(50, 0, 50, 100)
+
+
+def _crop_controls(s: dict):
+    """Manba videodan faqat kerakli qismni kesib olish. Qaytaradi: (x, y, w, h) ulushlarda yoki None."""
+    info = s["info"]
+    ss_ = st.session_state
+    for k, v in (("sp_cx", 0), ("sp_cy", 0), ("sp_cw", 100), ("sp_ch", 100)):
+        ss_.setdefault(k, v)
+    with st.expander("✂️ Videodan kerakli qismni kesib olish", expanded=False):
+        st.caption("Faqat belgilangan qism oynaga joylanadi. Tezkor tanlash yoki slayderlar:")
+        presets = [("To'liq", "full"), ("9:16", "9:16"), ("1:1", "1:1"), ("4:5", "4:5"),
+                   ("Yuqori ½", "top"), ("Pastki ½", "bottom"), ("Chap ½", "left"), ("O'ng ½", "right")]
+        for row in (presets[:4], presets[4:]):
+            cols = st.columns(4)
+            for col, (lbl, kind) in zip(cols, row):
+                col.button(lbl, key=f"sp_pre_{kind}", on_click=_preset_crop, args=(kind, info),
+                           use_container_width=True)
+        a, b = st.columns(2)
+        cx = a.slider("Chapdan (%)", 0, 95, key="sp_cx")
+        cy = b.slider("Tepadan (%)", 0, 95, key="sp_cy")
+        cw = a.slider("Eni (%)", 5, 100, key="sp_cw")
+        ch = b.slider("Bo'yi (%)", 5, 100, key="sp_ch")
+        cw, ch = min(cw, 100 - cx), min(ch, 100 - cy)
+        crop = None if (cx, cy, cw, ch) == (0, 0, 100, 100) else (cx / 100, cy / 100, cw / 100, ch / 100)
+        try:
+            if s.get("src_frame_for") != s["video"]:
+                s["src_frame"] = sd.source_frame(s["video"], min(float(info["duration"]) * 0.3, 5.0))
+                s["src_frame_for"] = s["video"]
+            st.image(sd.draw_crop_overlay(s["src_frame"], crop), use_container_width=True)
+            x, y, w, h = sd.crop_box(int(info["width"]), int(info["height"]), crop)
+            st.caption(f"Kesiladi: {w}×{h} px (nisbat {w / h:.2f}). Qolgan qism olib tashlanadi.")
+        except Exception as exc:  # noqa: BLE001
+            st.warning(f"Kadrni ko'rsatib bo'lmadi: {exc}")
+    return crop
+
+
 def _get_renderer(s: dict, p: dict):
     sig = json.dumps([s["video"], s["cur"], {k: p[k] for k in
-                      ("size", "style", "fscale", "wframe", "fit", "gloss", "avatar", "title", "sub", "handle")}],
+                      ("size", "style", "fscale", "wframe", "fit", "gloss", "avatar", "title", "sub", "handle", "crop")}],
                      sort_keys=True, ensure_ascii=False, default=str)
     if s["rend"] is not None and s["rend_sig"] == sig:
         return s["rend"], s["info"]
@@ -245,7 +303,7 @@ def _get_renderer(s: dict, p: dict):
     if not segs:
         return None, None
     rend, info = sd.prepare(s["video"], segs, p["size"], p["style"], p["gloss"], p["avatar"], 34, p["wframe"],
-                            p["fit"], p["fscale"], p["title"], p["sub"], p["handle"])
+                            p["fit"], p["fscale"], p["title"], p["sub"], p["handle"], p.get("crop"))
     s["rend"], s["rend_sig"] = rend, sig
     return rend, info
 
@@ -253,7 +311,9 @@ def _get_renderer(s: dict, p: dict):
 def _tab_design(s: dict) -> dict:
     left, right = st.columns([1, 1.05], gap="large")
     with left:
+        crop = _crop_controls(s)
         p = _design_controls()
+        p["crop"] = crop
     with right:
         if not s["cur"]:
             st.info("Ko'rish uchun avval «Subtitrlar» bo'limida kamida bitta qator kiriting.")
