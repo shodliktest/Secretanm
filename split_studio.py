@@ -23,7 +23,11 @@ import split_doskada as sd  # noqa: E402
 KEY = "split_studio"
 SIZES = {"720x1280 — tez": "720x1280", "1080x1920 — Full HD": "1080x1920"}
 STYLES = {"Aniq (Inter)": "sans", "Qo'lyozma (doska)": "chalk"}
-FITS = {"Sig'dirish (to'liq ko'rinadi)": "fit", "To'ldirish (chetlari kesiladi)": "cover"}
+FITS = {
+    "Xira fon bilan (balandlik aniq)": "blur",
+    "Sig'dirish (tor ramka)": "fit",
+    "To'ldirish (chetlari kesiladi)": "cover",
+}
 VIDEO_TYPES = ["mp4", "mov", "m4v", "webm", "mkv"]
 
 CSS = """
@@ -206,9 +210,13 @@ def _design_controls() -> dict:
     style_lbl = c2.selectbox("Shrift uslubi", list(STYLES), key="sp_style")
     fscale = st.slider("Matn kattaligi", 0.8, 1.4, 1.0, 0.05, key="sp_fscale")
     c3, c4 = st.columns(2)
-    wframe = c3.slider("Video oynasi balandligi (%)", 28, 56, 40, 1, key="sp_wframe",
-                       help="Kichikroq oyna = pastda subtitrga ko'proq joy.")
+    wframe = c3.slider("Video ekranning necha foizini egallasin", 15, 75, 40, 1, key="sp_wframe",
+                       help="Video oynasi balandligi (ekran balandligiga nisbatan). Kichik = pastda subtitrga "
+                            "ko'proq joy; katta = video yirik. 75% dan oshsa subtitr sig'maydi.")
     fit_lbl = c4.selectbox("Videoni joylash", list(FITS), key="sp_fit")
+    if FITS[fit_lbl] == "fit":
+        st.caption("«Sig'dirish» rejimida oyna videoning o'zidan katta bo'lmaydi: 16:9 video eni to'lgach "
+                   "kattalashmaydi. Kattaroq oyna uchun «Xira fon» yoki «To'ldirish»ni tanlang.")
     c5, c6, c7 = st.columns(3)
     gloss = c5.checkbox("So'z ma'nolari", value=True, key="sp_gloss")
     avatar = c6.checkbox("Avatar belgisi", value=True, key="sp_avatar")
