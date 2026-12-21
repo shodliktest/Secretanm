@@ -385,6 +385,7 @@ class Layout:
     margin: int
     iw: int = 0  # blur rejimida: oyna ichidagi asosiy video o'lchami
     ih: int = 0
+    crop: str = ""  # ffmpeg crop filtri (manba videodan kesib olinadigan qism)
 
 
 def _even(v: float) -> int:
@@ -424,7 +425,25 @@ def compute_layout(
     return Layout(out_w, out_h, scale, vx, vy, vw, vh, fit, sub_top, out_h - sub_top - int(44 * scale), margin, iw, ih)
 
 
+def crop_box(src_w: int, src_h: int, crop: Optional[Tuple[float, float, float, float]]) -> Tuple[int, int, int, int]:
+    """crop = (x, y, w, h) ulushlarda (0..1) -> piksel (x, y, w, h), juft sonlar, chegaradan chiqmaydi."""
+    if not crop:
+        return 0, 0, src_w - src_w % 2, src_h - src_h % 2
+    fx, fy, fw, fh = [max(0.0, min(1.0, float(v))) for v in crop]
+    fw = max(0.05, min(fw, 1.0 - fx))
+    fh = max(0.05, min(fh, 1.0 - fy))
+    w = max(16, int(src_w * fw) // 2 * 2)
+    h = max(16, int(src_h * fh) // 2 * 2)
+    x = min(int(src_w * fx) // 2 * 2, max(0, src_w - w))
+    y = min(int(src_h * fy) // 2 * 2, max(0, src_h - h))
+    return x, y, w, h
+
+
 def video_filter(lay: Layout) -> str:
+    return (lay.crop + "," if lay.crop else "") + _video_filter_inner(lay)
+
+
+def _video_filter_inner(lay: Layout) -> str:
     if lay.fit == "cover":
         return (f"scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
                 f"crop={lay.vw}:{lay.vh},setsar=1")
@@ -852,6 +871,28 @@ _CLEAN_CACHE: Dict[Tuple[int, int], Image.Image] = {}
 
 # ───────────────────────────── yuqori darajali API ─────────────────────────────
 
+def source_frame(video: str, t: float = 0.0) -> Image.Image:
+    """Manba videodan to'liq kadr (kesish tanlash uchun)."""
+    raw = subprocess.check_output([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i", video,
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+    ])
+    return Image.open(BytesIO(raw)).convert("RGB")
+
+
+def draw_crop_overlay(img: Image.Image, crop: Optional[Tuple[float, float, float, float]]) -> Image.Image:
+    """Kesiladigan qism atrofini xiralashtirib, sariq ramka bilan ko'rsatadi."""
+    if not crop:
+        return img
+    w, h = img.size
+    x, y, cw, ch = crop_box(w, h, crop)
+    dim = Image.new("RGB", img.size, (0, 0, 0))
+    out = Image.blend(img, dim, 0.62)
+    out.paste(img.crop((x, y, x + cw, y + ch)), (x, y))
+    ImageDraw.Draw(out).rectangle([x, y, x + cw - 1, y + ch - 1], outline=(250, 220, 92), width=max(3, w // 240))
+    return out
+
+
 def _extract_frame(video: str, t: float, lay: Layout) -> Image.Image:
     raw = subprocess.check_output([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i", video,
@@ -871,10 +912,14 @@ def display_metrics(size: str, style: str, en_scale: float = 1.0) -> Tuple[Image
 def prepare(video: str, segments: List[Segment], size: str = "720x1280", style: str = "sans",
             show_gloss: bool = True, avatar: bool = True, margin: int = 34, window_frac: float = 0.40,
             fit: str = "fit", en_scale: float = 1.0, intro_title: str = "", intro_sub: str = "",
-            handle: str = "@SHodlikai") -> Tuple[Renderer, Dict[str, object]]:
+            handle: str = "@SHodlikai",
+            crop: Optional[Tuple[float, float, float, float]] = None) -> Tuple[Renderer, Dict[str, object]]:
     info = ffprobe_info(video)
     out_w, out_h = parse_size(size)
-    lay = compute_layout(out_w, out_h, int(info["width"]), int(info["height"]), margin, window_frac, fit)
+    cx, cy, cw, ch = crop_box(int(info["width"]), int(info["height"]), crop)
+    lay = compute_layout(out_w, out_h, cw, ch, margin, window_frac, fit)
+    if crop:
+        lay.crop = f"crop={cw}:{ch}:{cx}:{cy}"
     badge = load_badge(lay.scale) if avatar else None
     rend = Renderer(lay, segments, style, show_gloss, badge, float(info["duration"]), en_scale,
                     intro_title, intro_sub, handle)
@@ -986,6 +1031,8 @@ def main() -> None:
     ap.add_argument("--window-height", type=float, default=0.40, help="Video oynasining maksimal balandligi (ekran ulushi)")
     ap.add_argument("--fit", choices=["fit", "cover", "blur"], default="fit",
                     help="fit = sig'dirish (tor oyna), cover = to'ldirib kesish, blur = aniq balandlik + xira fon")
+    ap.add_argument("--crop", default=None,
+                    help="Manba videodan kesib olish: x,y,eni,bo'yi (0-1 ulushlarda), masalan 0.2,0,0.6,1")
     ap.add_argument("--intro", type=float, default=2.2)
     ap.add_argument("--outro", type=float, default=4.5)
     ap.add_argument("--title", default="Ingliz tilini o‘rganamiz!", help="Intro sarlavhasi")
@@ -1005,6 +1052,7 @@ def main() -> None:
         args.video, segments, args.size, args.font_style, not args.no_gloss, args.avatar,
         args.video_margin, args.window_height, args.fit, args.font_scale,
         args.title, args.subtitle, args.handle,
+        tuple(float(v) for v in args.crop.split(",")) if args.crop else None,
     )
     if args.preview_time is not None:
         render_preview(args.video, rend, args.preview_time, args.preview_phase).save(args.out)
