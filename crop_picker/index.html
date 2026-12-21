@@ -1,0 +1,91 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;padding:0;background:transparent;font-family:system-ui,sans-serif}
+#stage{padding:18px;box-sizing:border-box}
+#frame{position:relative;width:100%;line-height:0;user-select:none;-webkit-user-select:none;touch-action:none}
+#wrap{position:relative;width:100%;overflow:hidden;border-radius:10px;background:#0b140f}
+#img{width:100%;display:block;pointer-events:none}
+#dim{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.6);pointer-events:none}
+#box{position:absolute;border:3px solid #fadc5c;cursor:move;touch-action:none;box-sizing:border-box;
+ background-image:linear-gradient(to right,transparent 33.2%,rgba(255,255,255,.28) 33.3%,transparent 33.6%,transparent 66.5%,rgba(255,255,255,.28) 66.6%,transparent 66.9%),
+ linear-gradient(to bottom,transparent 33.2%,rgba(255,255,255,.28) 33.3%,transparent 33.6%,transparent 66.5%,rgba(255,255,255,.28) 66.6%,transparent 66.9%)}
+.h{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;background:#fadc5c;border:3px solid #16301f;border-radius:50%;box-sizing:border-box;touch-action:none}
+.h.edge{border-radius:8px}
+.nw{left:0;top:0;cursor:nwse-resize}.ne{left:100%;top:0;cursor:nesw-resize}.se{left:100%;top:100%;cursor:nwse-resize}.sw{left:0;top:100%;cursor:nesw-resize}
+.n{left:50%;top:0;cursor:ns-resize}.s{left:50%;top:100%;cursor:ns-resize}.w{left:0;top:50%;cursor:ew-resize}.e{left:100%;top:50%;cursor:ew-resize}
+.locked .h.n,.locked .h.s,.locked .h.w,.locked .h.e{display:none}
+#tag{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.65);color:#fadc5c;font:600 12px/1 system-ui;padding:5px 8px;border-radius:8px;pointer-events:none}
+</style></head>
+<body>
+<div id="stage"><div id="frame"><div id="wrap"><img id="img" alt=""><div id="dim"></div></div><div id="box"></div><div id="tag"></div></div></div>
+<script>
+const MIN = 0.05;
+const frame = document.getElementById('frame'), wrap = document.getElementById('wrap'), dim = document.getElementById('dim'), img = document.getElementById('img'), el = document.getElementById('box'), tag = document.getElementById('tag');
+let box = {x:0,y:0,w:1,h:1}, k = 0, rev = null, drag = null, natW = 0, natH = 0, srcW = 0, srcH = 0, curSrc = '';
+for (const t of ['nw','n','ne','e','se','s','sw','w']) {
+  const h = document.createElement('div'); h.className = 'h ' + t + (t.length === 1 ? ' edge' : ''); h.dataset.t = t; el.appendChild(h);
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function send(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), '*'); }
+function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.getElementById('stage').getBoundingClientRect().height) + 2}); }
+function paint() {
+  for (const n of [el, dim]) {
+    n.style.left = box.x * 100 + '%'; n.style.top = box.y * 100 + '%';
+    n.style.width = box.w * 100 + '%'; n.style.height = box.h * 100 + '%';
+  }
+  frame.classList.toggle('locked', k > 0);
+  const bw = srcW || natW, bh = srcH || natH;
+  if (bw) tag.textContent = Math.round(box.w * bw) + '×' + Math.round(box.h * bh);
+}
+function emit() { send('streamlit:setComponentValue', {value: {x: box.x, y: box.y, w: box.w, h: box.h, rev}, dataType: 'json'}); }
+function down(e) {
+  const t = e.target.dataset && e.target.dataset.t ? e.target.dataset.t : (e.target === el ? 'move' : null);
+  if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  const r = frame.getBoundingClientRect();
+  drag = {t, sx: e.clientX, sy: e.clientY, b: {...box}, rw: r.width, rh: r.height};
+  e.target.setPointerCapture(e.pointerId);
+}
+function move(e) {
+  if (!drag) return;
+  const dx = (e.clientX - drag.sx) / drag.rw, dy = (e.clientY - drag.sy) / drag.rh, b = drag.b, t = drag.t;
+  if (t === 'move') { box.x = clamp(b.x + dx, 0, 1 - b.w); box.y = clamp(b.y + dy, 0, 1 - b.h); box.w = b.w; box.h = b.h; }
+  else if (k > 0 && t.length === 2) {
+    const west = t.includes('w'), north = t.includes('n');
+    const ax = west ? b.x + b.w : b.x, ay = north ? b.y + b.h : b.y;
+    const px = (west ? b.x : b.x + b.w) + dx;
+    const sx = west ? -1 : 1, sy = north ? -1 : 1;
+    const availW = sx > 0 ? 1 - ax : ax, availH = sy > 0 ? 1 - ay : ay;
+    let w = Math.max(MIN, (px - ax) * sx);
+    w = Math.min(w, availW, availH * k);
+    const h = w / k;
+    box = {x: sx > 0 ? ax : ax - w, y: sy > 0 ? ay : ay - h, w, h};
+  } else if (k === 0) {
+    let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+    if (t.includes('w')) x0 = clamp(b.x + dx, 0, x1 - MIN);
+    if (t.includes('e')) x1 = clamp(b.x + b.w + dx, x0 + MIN, 1);
+    if (t.includes('n')) y0 = clamp(b.y + dy, 0, y1 - MIN);
+    if (t.includes('s')) y1 = clamp(b.y + b.h + dy, y0 + MIN, 1);
+    box = {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
+  }
+  paint();
+}
+function up() { if (!drag) return; drag = null; emit(); }
+el.addEventListener('pointerdown', down);
+window.addEventListener('pointermove', move);
+window.addEventListener('pointerup', up);
+window.addEventListener('pointercancel', up);
+img.addEventListener('load', () => { natW = img.naturalWidth; natH = img.naturalHeight; paint(); setHeight(); });
+window.addEventListener('resize', setHeight);
+window.addEventListener('message', ev => {
+  const m = ev.data;
+  if (!m || m.type !== 'streamlit:render') return;
+  const a = m.args || {};
+  k = Number(a.ratio) || 0; srcW = Number(a.sw) || 0; srcH = Number(a.sh) || 0;
+  if (a.img && a.img !== curSrc) { curSrc = a.img; img.src = a.img; }
+  if (a.rev !== rev && Array.isArray(a.box)) { rev = a.rev; box = {x: a.box[0], y: a.box[1], w: a.box[2], h: a.box[3]}; }
+  paint(); setHeight();
+});
+send('streamlit:componentReady', {apiVersion: 1});
+</script></body></html>

@@ -123,6 +123,17 @@ def with_keys(keys: List[str], fn: Callable[[str], object], what: str):
     raise SubtitleError(f"{what}: {hint} ({type(last).__name__}: {last})") from last
 
 
+def _load_audio_f32(path: Path):
+    """ffmpeg orqali 16 kHz mono float32 massiv (faster-whisper ichidagi PyAV o'rniga)."""
+    import numpy as np
+
+    raw = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
 def _local_transcribe_file(path: Path, lang: str, model_size: str) -> Tuple[List[dict], List[dict]]:
     try:
         from faster_whisper import WhisperModel
@@ -137,8 +148,9 @@ def _local_transcribe_file(path: Path, lang: str, model_size: str) -> Tuple[List
             raise SubtitleError(
                 f"Whisper modelini ('{model_size}') yuklab bo'lmadi (internet kerak): {exc}"
             ) from exc
+    audio = _load_audio_f32(path)
     seg_iter, _ = model.transcribe(
-        str(path), language=None if lang == "auto" else lang, word_timestamps=True, vad_filter=True, beam_size=3
+        audio, language=None if lang == "auto" else lang, word_timestamps=True, vad_filter=True, beam_size=3
     )
     segs, words = [], []
     for s in seg_iter:
@@ -355,6 +367,70 @@ def translate_items(
                     if len(gl) >= 3:
                         break
                 it["gloss"] = gl
+    _tick(progress, 1.0, "Tarjima tayyor")
+    return done
+
+
+# ───────────────────────────── bepul tarjima (kalitsiz) ─────────────────────────────
+
+_STOP = set("""a about above after again all also am an and any are as at be because been before being below between both but by
+can could did do does doing down during each few for from further had has have having he her here hers him his how i if in into is
+it its just me more most my no nor not now of off on once only or other our out over own same she should so some such than that the
+their them then there these they this those through to too under until up very was we were what when where which while who why will
+with would you your yours really thing things going gonna want like get got make made put take""".split())
+
+
+def _pick_gloss_words(text: str, limit: int = 2) -> List[str]:
+    seen, out = set(), []
+    for tok in text.split():
+        w = strip_punct(tok)
+        if len(w) >= 5 and w.isalpha() and w not in _STOP and w not in seen:
+            seen.add(w)
+            out.append(w)
+    out.sort(key=len, reverse=True)
+    return out[:limit]
+
+
+def translate_items_free(
+    items: List[dict], src_lang: str = "en", with_gloss: bool = True, progress: Progress = None,
+) -> int:
+    """Kalitsiz bepul tarjima (deep-translator, Google Translate veb-interfeysi). Internet kerak.
+
+    Gloss uchun har qatordan 2 tagacha uzun/muhim so'z alohida tarjima qilinadi (oddiy qoidaga ko'ra).
+    """
+    try:
+        from deep_translator import GoogleTranslator
+    except ImportError as exc:
+        raise SubtitleError("deep-translator o'rnatilmagan: `pip install deep-translator`.") from exc
+    tr = GoogleTranslator(source="auto" if src_lang == "auto" else src_lang, target="uz")
+    total = len(items)
+    done = 0
+    for b0 in range(0, total, 20):
+        part = items[b0:b0 + 20]
+        _tick(progress, b0 / max(1, total), f"Bepul tarjima ({min(b0 + 20, total)}/{total})...")
+        try:
+            outs = tr.translate_batch([it["en"] for it in part])
+        except Exception as exc:  # noqa: BLE001
+            raise SubtitleError(f"Bepul tarjima ishlamadi (internet yoki Google cheklovi): {exc}") from exc
+        for it, uz in zip(part, outs):
+            if uz and str(uz).strip():
+                it["uz"] = _normalize_uz(str(uz).strip())
+                done += 1
+    if with_gloss:
+        words = sorted({w for it in items for w in _pick_gloss_words(it["en"])})
+        meaning: Dict[str, str] = {}
+        for b0 in range(0, len(words), 40):
+            chunk = words[b0:b0 + 40]
+            _tick(progress, 0.85 + 0.15 * b0 / max(1, len(words)), "So'z ma'nolari...")
+            try:
+                res = tr.translate_batch(chunk)
+            except Exception:  # noqa: BLE001
+                break
+            for w, m in zip(chunk, res):
+                if m and str(m).strip().lower() != w:
+                    meaning[w] = _normalize_uz(str(m).strip().lower())
+        for it in items:
+            it["gloss"] = {w: meaning[w] for w in _pick_gloss_words(it["en"]) if w in meaning}
     _tick(progress, 1.0, "Tarjima tayyor")
     return done
 

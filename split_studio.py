@@ -5,6 +5,8 @@ Render va subtitr mantiqi: doskada-qahramon/scripts/split_doskada.py va split_su
 """
 from __future__ import annotations
 
+import base64
+import io
 import json
 import shutil
 import sys
@@ -12,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 import split_subs as ss
 
@@ -21,6 +24,8 @@ if str(_SCRIPTS) not in sys.path:
 import split_doskada as sd  # noqa: E402
 
 KEY = "split_studio"
+_PICKER = components.declare_component("crop_picker", path=str(Path(__file__).resolve().parent / "crop_picker"))
+RATIOS = {"Erkin": None, "9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "3:4": (3, 4)}
 SIZES = {"720x1280 — tez": "720x1280", "1080x1920 — Full HD": "1080x1920"}
 STYLES = {"Aniq (Inter)": "sans", "Qo'lyozma (doska)": "chalk"}
 FITS = {
@@ -47,6 +52,7 @@ def _state() -> dict:
         st.session_state[KEY] = {
             "work": None, "video": None, "sig": None, "info": None, "name": "",
             "base": [], "cur": [], "ver": 0, "rend": None, "rend_sig": None, "result": None,
+            "crop": None, "crop_rev": 0, "crop_ratio": "Erkin", "src_t": None,
         }
     return st.session_state[KEY]
 
@@ -78,9 +84,10 @@ def _load_video(upload, s: dict) -> None:
         s["work"] = None
         st.error(f"Videoni o'qib bo'lmadi: {exc}")
         st.stop()
-    st.session_state.update(sp_cx=0, sp_cy=0, sp_cw=100, sp_ch=100)
     s.update(sig=sig, video=str(dst), info=info, name=Path(upload.name).stem, base=[], cur=[],
-             ver=s["ver"] + 1, rend=None, rend_sig=None, result=None)
+             ver=s["ver"] + 1, rend=None, rend_sig=None, result=None,
+             crop=None, crop_rev=s["crop_rev"] + 1, crop_ratio="Erkin", src_t=None)
+    st.session_state["sp_cratio"] = "Erkin"
 
 
 # ───────────────────────────── 1-qadam: subtitrlar ─────────────────────────────
@@ -102,6 +109,16 @@ def _apply_items(s: dict, items: list) -> None:
     s["result"] = None
 
 
+def _translate(items: list, method: str, keys: list, lang: str, gloss: bool, progress) -> None:
+    """Tanlangan usul bilan items ichidagi uz/gloss ni to'ldiradi (joyida)."""
+    if method == "groq":
+        if not keys:
+            raise ss.SubtitleError("Groq kaliti yo'q: yon paneldan kiriting yoki «Bepul» usulni tanlang.")
+        ss.translate_items(items, keys, lang, gloss, progress=progress)
+    else:
+        ss.translate_items_free(items, lang, gloss, progress=progress)
+
+
 def _tab_subs(s: dict, all_keys: list) -> None:
     has_keys = bool(all_keys)
     c1, c2, c3 = st.columns([1, 1.2, 1.4])
@@ -112,8 +129,11 @@ def _tab_subs(s: dict, all_keys: list) -> None:
         index=0 if has_keys else 1, key="sp_engine",
     )
     engine = "groq" if engine_lbl.startswith("Groq") else "local"
-    translate = c3.checkbox("O'zbekchaga tarjima", value=has_keys and lang != "uz", key="sp_translate",
-                            disabled=(lang == "uz"), help="Groq kaliti kerak. Tarjima jadvalda tahrirlanadi.")
+    translate = c3.checkbox("O'zbekchaga tarjima", value=lang != "uz", key="sp_translate",
+                            disabled=(lang == "uz"), help="Tarjima jadvalda tahrirlanadi.")
+    tmethod_lbl = c3.radio("Tarjima usuli", ["Groq AI (sifatli, kalit kerak)", "Bepul (Google, kalitsiz)"],
+                           index=0 if has_keys else 1, key="sp_tmethod", disabled=not translate or lang == "uz")
+    tmethod = "groq" if tmethod_lbl.startswith("Groq") else "free"
     gloss = c3.checkbox("Muhim so'zlar ma'nosi (gloss)", value=True, key="sp_gloss_gen", disabled=not translate)
     local_model = "base"
     if engine == "local":
@@ -136,13 +156,10 @@ def _tab_subs(s: dict, all_keys: list) -> None:
             font, max_w = sd.display_metrics(d["size"], d["style"], d["fscale"])
             items = ss.split_items_for_display(raw, font, max_w)
             if translate and lang != "uz":
-                if all_keys:
-                    try:
-                        ss.translate_items(items, all_keys, lang, gloss, progress=lambda f, m: cb(0.6 + f * 0.4, m))
-                    except ss.SubtitleError as exc:
-                        st.warning(f"Tarjima bajarilmadi, matn saqlandi: {exc}")
-                else:
-                    st.warning("Tarjima uchun Groq kaliti kerak, faqat matn qo'yildi.")
+                try:
+                    _translate(items, tmethod, all_keys, lang, gloss, lambda f, m: cb(0.6 + f * 0.4, m))
+                except ss.SubtitleError as exc:
+                    st.warning(f"Tarjima bajarilmadi, matn saqlandi: {exc}")
             _apply_items(s, items)
             bar.progress(1.0, text=f"Tayyor: {len(items)} ta qator")
         except ss.SubtitleError as exc:
@@ -196,6 +213,17 @@ def _tab_subs(s: dict, all_keys: list) -> None:
     if n_missing and lang != "uz":
         bits.append(f"{n_missing} tasida tarjima yo'q")
     st.caption(" · ".join(bits))
+    if lang != "uz" and st.button("🌐 Tarjimani yangidan yaratish (jadvaldagi hamma qator)", key="sp_retr",
+                                  use_container_width=True):
+        bar = st.progress(0.0, text="Tarjima...")
+        try:
+            items = [dict(it) for it in s["cur"]]
+            _translate(items, tmethod, all_keys, lang, gloss, lambda f, m: bar.progress(f, text=m))
+            _apply_items(s, items)
+            st.rerun()
+        except ss.SubtitleError as exc:
+            bar.empty()
+            st.error(str(exc))
     d1, d2 = st.columns(2)
     d1.download_button("⬇️ subs.json", ss.dump_json(s["cur"], s["name"]).encode("utf-8"),
                        file_name=f"{s['name']}_subs.json", mime="application/json", use_container_width=True)
@@ -236,61 +264,56 @@ def _design_controls() -> dict:
     }
 
 
-def _set_crop(x: float, y: float, w: float, h: float) -> None:
-    st.session_state.update(sp_cx=int(round(x)), sp_cy=int(round(y)), sp_cw=int(round(w)), sp_ch=int(round(h)))
+def _ratio_box(ratio, sw: int, sh: int, base):
+    """Joriy ramka markazida, nisbatga mos eng katta ramka (ulushlarda)."""
+    bx, by, bw, bh = base or (0.0, 0.0, 1.0, 1.0)
+    a, b = ratio
+    k = (a / b) * (sh / sw)  # fw / fh
+    w, h = (bh * k, bh) if bh * k <= bw else (bw, bw / k)
+    return (bx + (bw - w) / 2, by + (bh - h) / 2, w, h)
 
 
-def _preset_crop(kind: str, info: dict) -> None:
-    sw, sh = float(info["width"]), float(info["height"])
-    if kind == "full":
-        _set_crop(0, 0, 100, 100)
-    elif kind in ("9:16", "1:1", "4:5"):
-        a, b = {"9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5)}[kind]
-        ratio = a / b
-        w, h = (ratio * sh / sw, 1.0) if ratio * sh <= sw else (1.0, sw / (ratio * sh))
-        _set_crop((1 - w) * 50, (1 - h) * 50, w * 100, h * 100)
-    elif kind == "top":
-        _set_crop(0, 0, 100, 50)
-    elif kind == "bottom":
-        _set_crop(0, 50, 100, 50)
-    elif kind == "left":
-        _set_crop(0, 0, 50, 100)
-    elif kind == "right":
-        _set_crop(50, 0, 50, 100)
-
-
-def _crop_controls(s: dict):
-    """Manba videodan faqat kerakli qismni kesib olish. Qaytaradi: (x, y, w, h) ulushlarda yoki None."""
+def _crop_stage(s: dict) -> None:
+    """Manba kadrda surib/o'lchamini o'zgartirib kesiladigan qismni belgilash."""
     info = s["info"]
-    ss_ = st.session_state
-    for k, v in (("sp_cx", 0), ("sp_cy", 0), ("sp_cw", 100), ("sp_ch", 100)):
-        ss_.setdefault(k, v)
-    with st.expander("✂️ Videodan kerakli qismni kesib olish", expanded=False):
-        st.caption("Faqat belgilangan qism oynaga joylanadi. Tezkor tanlash yoki slayderlar:")
-        presets = [("To'liq", "full"), ("9:16", "9:16"), ("1:1", "1:1"), ("4:5", "4:5"),
-                   ("Yuqori ½", "top"), ("Pastki ½", "bottom"), ("Chap ½", "left"), ("O'ng ½", "right")]
-        for row in (presets[:4], presets[4:]):
-            cols = st.columns(4)
-            for col, (lbl, kind) in zip(cols, row):
-                col.button(lbl, key=f"sp_pre_{kind}", on_click=_preset_crop, args=(kind, info),
-                           use_container_width=True)
-        a, b = st.columns(2)
-        cx = a.slider("Chapdan (%)", 0, 95, key="sp_cx")
-        cy = b.slider("Tepadan (%)", 0, 95, key="sp_cy")
-        cw = a.slider("Eni (%)", 5, 100, key="sp_cw")
-        ch = b.slider("Bo'yi (%)", 5, 100, key="sp_ch")
-        cw, ch = min(cw, 100 - cx), min(ch, 100 - cy)
-        crop = None if (cx, cy, cw, ch) == (0, 0, 100, 100) else (cx / 100, cy / 100, cw / 100, ch / 100)
+    sw, sh = int(info["width"]), int(info["height"])
+    c1, c2 = st.columns([1, 1])
+    ratio_lbl = c1.selectbox("Nisbat", list(RATIOS), key="sp_cratio", help="Erkin = istalgan shakl; qolganlarida nisbat saqlanadi.")
+    if c2.button("↺ To'liq kadr", key="sp_creset", use_container_width=True):
+        s["crop"], s["crop_rev"] = None, s["crop_rev"] + 1
+        st.rerun()
+    if ratio_lbl != s["crop_ratio"]:
+        s["crop_ratio"] = ratio_lbl
+        if RATIOS[ratio_lbl]:
+            s["crop"] = _ratio_box(RATIOS[ratio_lbl], sw, sh, s["crop"])
+        s["crop_rev"] += 1
+        st.rerun()
+    dur = float(info["duration"])
+    t = st.slider("Manba kadr vaqti (s)", 0.0, max(0.2, dur), min(dur, 1.0), 0.1, key="sp_srct")
+    if s.get("src_t") != (s["video"], round(t, 1)):
         try:
-            if s.get("src_frame_for") != s["video"]:
-                s["src_frame"] = sd.source_frame(s["video"], min(float(info["duration"]) * 0.3, 5.0))
-                s["src_frame_for"] = s["video"]
-            st.image(sd.draw_crop_overlay(s["src_frame"], crop), use_container_width=True)
-            x, y, w, h = sd.crop_box(int(info["width"]), int(info["height"]), crop)
-            st.caption(f"Kesiladi: {w}×{h} px (nisbat {w / h:.2f}). Qolgan qism olib tashlanadi.")
+            frame = sd.source_frame(s["video"], t)
+            frame.thumbnail((960, 960))
+            buf = io.BytesIO()
+            frame.save(buf, "JPEG", quality=82)
+            s["src_img"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+            s["src_t"] = (s["video"], round(t, 1))
         except Exception as exc:  # noqa: BLE001
-            st.warning(f"Kadrni ko'rsatib bo'lmadi: {exc}")
-    return crop
+            st.error(f"Manba kadrni o'qib bo'lmadi: {exc}")
+            return
+    ratio = RATIOS[ratio_lbl]
+    k = (ratio[0] / ratio[1]) * (sh / sw) if ratio else 0
+    box = list(s["crop"]) if s["crop"] else [0.0, 0.0, 1.0, 1.0]
+    val = _PICKER(img=s["src_img"], box=box, ratio=k, rev=s["crop_rev"], sw=sw, sh=sh, key="sp_picker", default=None)
+    if isinstance(val, dict) and val.get("rev") == s["crop_rev"]:
+        new = (float(val["x"]), float(val["y"]), float(val["w"]), float(val["h"]))
+        full = new[0] < 0.003 and new[1] < 0.003 and new[2] > 0.994 and new[3] > 0.994
+        new = None if full else new
+        if new != s["crop"]:
+            s["crop"] = new
+    x, y, w, h = sd.crop_box(sw, sh, s["crop"])
+    st.caption(f"Kesiladi: **{w}×{h} px** (nisbat {w / h:.2f}). Ramkani suring, burchaklardan tortib o'lchamini o'zgartiring. "
+               "Natijani «Asosiy» kadrda ko'rasiz.")
 
 
 def _get_renderer(s: dict, p: dict):
@@ -311,29 +334,32 @@ def _get_renderer(s: dict, p: dict):
 def _tab_design(s: dict) -> dict:
     left, right = st.columns([1, 1.05], gap="large")
     with left:
-        crop = _crop_controls(s)
         p = _design_controls()
-        p["crop"] = crop
     with right:
-        if not s["cur"]:
-            st.info("Ko'rish uchun avval «Subtitrlar» bo'limida kamida bitta qator kiriting.")
-            return p
-        dur = float(s["info"]["duration"])
-        phase_lbl = st.radio("Kadr", ["Asosiy", "Intro", "Outro"], horizontal=True, key="sp_phase",
+        phase_lbl = st.radio("Kadr", ["Asosiy", "Intro", "Outro", "✂️ Kesish"], horizontal=True, key="sp_phase",
                              label_visibility="collapsed")
-        t = 0.0
-        if phase_lbl == "Asosiy":
-            first = float(s["cur"][0]["start"])
-            t = st.slider("Vaqt (s)", 0.0, max(0.2, dur), min(dur, first + 0.5), 0.1, key="sp_t")
-        try:
-            rend, info = _get_renderer(s, p)
-            if rend is None:
-                st.info("Yaroqli subtitr qatori yo'q.")
-                return p
-            img = sd.render_preview(s["video"], rend, t, {"Asosiy": "main", "Intro": "intro", "Outro": "outro"}[phase_lbl])
-            st.image(img, use_container_width=True)
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"Ko'rishda xato: {type(exc).__name__}: {exc}")
+        if phase_lbl.startswith("✂️"):
+            _crop_stage(s)
+        elif not s["cur"]:
+            st.info("Ko'rish uchun avval «Subtitrlar» bo'limida kamida bitta qator kiriting.")
+        else:
+            dur = float(s["info"]["duration"])
+            t = 0.0
+            if phase_lbl == "Asosiy":
+                first = float(s["cur"][0]["start"])
+                t = st.slider("Vaqt (s)", 0.0, max(0.2, dur), min(dur, first + 0.5), 0.1, key="sp_t")
+            p["crop"] = s["crop"]
+            try:
+                rend, info = _get_renderer(s, p)
+                if rend is None:
+                    st.info("Yaroqli subtitr qatori yo'q.")
+                else:
+                    img = sd.render_preview(s["video"], rend, t,
+                                            {"Asosiy": "main", "Intro": "intro", "Outro": "outro"}[phase_lbl])
+                    st.image(img, use_container_width=True)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Ko'rishda xato: {type(exc).__name__}: {exc}")
+    p["crop"] = s["crop"]
     return p
 
 
