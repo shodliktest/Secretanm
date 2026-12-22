@@ -16,6 +16,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
+import social_caption as sc
 import split_subs as ss
 
 _SCRIPTS = Path(__file__).resolve().parent / "doskada-qahramon" / "scripts"
@@ -88,6 +89,8 @@ def _load_video(upload, s: dict) -> None:
              ver=s["ver"] + 1, rend=None, rend_sig=None, result=None,
              crop=None, crop_rev=s["crop_rev"] + 1, crop_ratio="Erkin", src_t=None)
     st.session_state["sp_cratio"] = "Erkin"
+    for k in ("sp_ptitle", "sp_pbody"):
+        st.session_state.pop(k, None)
 
 
 # ───────────────────────────── 1-qadam: subtitrlar ─────────────────────────────
@@ -365,7 +368,7 @@ def _tab_design(s: dict) -> dict:
 
 # ───────────────────────────── 3-qadam: render ─────────────────────────────
 
-def _tab_render(s: dict, p: dict, crf: int) -> None:
+def _tab_render(s: dict, p: dict, crf: int, all_keys: list) -> None:
     if not s["cur"]:
         st.info("Render uchun subtitr kerak.")
         return
@@ -396,6 +399,8 @@ def _tab_render(s: dict, p: dict, crf: int) -> None:
                 shodlik_intro.apply_intro_to_video(str(out), str(final))
             data = final.read_bytes()
             s["result"] = {"data": data, "name": f"{s['name']}_doska.mp4"}
+            bar.progress(1.0, text="Post matni yozilmoqda...")
+            _make_post(s, all_keys)
             bar.progress(1.0, text="Tayyor")
         except Exception as exc:  # noqa: BLE001
             bar.empty()
@@ -406,6 +411,81 @@ def _tab_render(s: dict, p: dict, crf: int) -> None:
         st.download_button(f"⬇️ MP4 yuklab olish ({len(res['data']) / 1e6:.1f} MB)", res["data"],
                            file_name=res["name"], mime="video/mp4", type="primary", use_container_width=True,
                            key="sp_dl")
+        _post_box(s, all_keys)
+
+
+# ───────────────────────────── Instagram post matni ─────────────────────────────
+
+def _make_post(s: dict, keys: list) -> None:
+    """Video mazmunidan sarlavha + matn yozadi va maydonlarga joylaydi (tahrirlarni almashtiradi)."""
+    res = sc.generate_caption(s["cur"], keys)
+    st.session_state["sp_ptitle"] = res["title"]
+    st.session_state["sp_pbody"] = res["body"]
+    st.session_state.setdefault("sp_ptags", sc.DEFAULT_HASHTAGS)
+    s["post_src"] = res["source"]
+
+
+def _copy_buttons(text_all: str, text_body: str, tags: str) -> None:
+    def js(x: str) -> str:
+        return json.dumps(x, ensure_ascii=False).replace("</", "<\\/")
+
+    html = """
+<style>
+ body{margin:0;font-family:Inter,system-ui,sans-serif}
+ .row{display:flex;gap:8px;flex-wrap:wrap}
+ button{cursor:pointer;border:0;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:600;flex:1 1 140px}
+ .main{background:#f7ce12;color:#1b1b1b;flex:2 1 240px;font-size:16px}
+ .sec{background:#2a3b33;color:#e8f1ec;border:1px solid #3d5448}
+ button:active{transform:scale(.98)}
+</style>
+<div class="row">
+ <button class="main" id="a">📋 Hammasini nusxalash</button>
+ <button class="sec" id="b">📝 Faqat matn</button>
+ <button class="sec" id="c">#️⃣ Faqat hashteglar</button>
+</div>
+<script>
+const T={a:__ALL__,b:__BODY__,c:__TAGS__};
+function cp(t){
+  if(navigator.clipboard&&window.isSecureContext){return navigator.clipboard.writeText(t).catch(()=>fb(t));}
+  return Promise.resolve(fb(t));
+}
+function fb(t){const x=document.createElement('textarea');x.value=t;x.style.position='fixed';x.style.opacity='0';
+  document.body.appendChild(x);x.focus();x.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}
+  document.body.removeChild(x);if(!ok)throw new Error('copy');}
+for(const id of ['a','b','c']){const el=document.getElementById(id);const orig=el.textContent;
+  el.onclick=async()=>{try{await cp(T[id]);el.textContent='✅ Nusxalandi';}catch(e){el.textContent='❌ Nusxa olinmadi';}
+    setTimeout(()=>el.textContent=orig,1600);};}
+</script>
+""".replace("__ALL__", js(text_all)).replace("__BODY__", js(text_body)).replace("__TAGS__", js(tags))
+    components.html(html, height=64)
+
+
+def _post_box(s: dict, keys: list) -> None:
+    st.markdown("#### 📲 Instagram uchun post")
+    if "sp_ptitle" not in st.session_state:
+        _make_post(s, keys)
+    src = s.get("post_src")
+    st.caption("Matn video mazmunidan Groq bilan yozildi. Tahrirlashingiz mumkin." if src == "groq" else
+               "Groq kaliti yo'q yoki javob bermadi: oddiy shablon matn qo'yildi. Tahrirlang yoki «Qayta yozish»ni bosing.")
+    title = st.text_input("Sarlavha", key="sp_ptitle")
+    body = st.text_area("Post matni", key="sp_pbody", height=230)
+    st.text_area("Hashteglar", key="sp_ptags", height=110,
+                 help="Bo'sh joy bilan ajratilgan. Takrorlar va qator tashlashlar nusxalashda tozalanadi.")
+    tags = sc.normalize_hashtags(st.session_state.get("sp_ptags", ""))
+    full = sc.build_post(title, body, tags)
+    _copy_buttons(full, sc.build_post("", body, ""), tags)
+    n = len(full)
+    st.caption(f"Jami {n} belgi, {len(tags.split())} ta hashteg." + (" ⚠️ Instagram chegarasi 2200 belgi." if n > sc.MAX_CAPTION else ""))
+
+    def _regen() -> None:
+        _make_post(s, keys)
+
+    c1, c2 = st.columns(2)
+    c1.button("🔄 Qayta yozish", on_click=_regen, use_container_width=True, key="sp_regen")
+    c2.button("↺ Hashteglarni asl holiga", use_container_width=True, key="sp_tagreset",
+              on_click=lambda: st.session_state.__setitem__("sp_ptags", sc.DEFAULT_HASHTAGS))
+    with st.expander("Ko'rinishi (preview)"):
+        st.code(full, language=None)
 
 
 # ───────────────────────────── kirish nuqtasi ─────────────────────────────
@@ -434,4 +514,4 @@ def render(all_keys: list, crf: int = 25) -> None:
     with t2:
         p = _tab_design(s)
     with t3:
-        _tab_render(s, p, crf)
+        _tab_render(s, p, crf, all_keys)
