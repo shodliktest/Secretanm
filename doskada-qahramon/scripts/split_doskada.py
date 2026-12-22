@@ -448,9 +448,10 @@ def _video_filter_inner(lay: Layout) -> str:
         return (f"scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
                 f"crop={lay.vw}:{lay.vh},setsar=1")
     if lay.fit == "blur":
-        return (f"split[bg][fg];[bg]scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
-                f"crop={lay.vw}:{lay.vh},boxblur=24:3,eq=brightness=-0.14:saturation=0.85[bgb];"
-                f"[fg]scale={lay.iw}:{lay.ih}[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1")
+        # Yorliqlar asosiy zanjirdagi [bg] bilan to'qnashmasligi uchun noyob (vblur_*) nomlangan.
+        return (f"split[vblur_a][vblur_b];[vblur_a]scale={lay.vw}:{lay.vh}:force_original_aspect_ratio=increase,"
+                f"crop={lay.vw}:{lay.vh},boxblur=24:3,eq=brightness=-0.14:saturation=0.85[vblur_bg];"
+                f"[vblur_b]scale={lay.iw}:{lay.ih}[vblur_fg];[vblur_bg][vblur_fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
     return f"scale={lay.vw}:{lay.vh},setsar=1"
 
 
@@ -1014,6 +1015,10 @@ def render_video(video: str, rend: Renderer, info: Dict[str, object], out_path: 
             bg_png.unlink()
     if ret != 0:
         raise RuntimeError(f"FFmpeg xato bilan tugadi (kod {ret}): {err[-600:]}")
+    # Himoya: chiqish kadri rejalashtirilgan o'lchamda bo'lishi shart (filtr zanjiri buzilsa, ko'pincha manba o'lchamiga tushib qoladi).
+    got = ffprobe_info(str(out))
+    if (int(got["width"]), int(got["height"])) != (lay.out_w, lay.out_h):
+        raise RuntimeError(f"Render o'lchami noto'g'ri: {got['width']}x{got['height']}, kutilgan {lay.out_w}x{lay.out_h}")
     if progress:
         progress(1.0, "Tayyor")
 
