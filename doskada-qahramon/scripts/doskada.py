@@ -662,7 +662,9 @@ def build_image(cv, d, amap, dbox, seed, problems, idx):
     def tip(p):
         return (X0 + min(max(p, 0), 1) * (X1 - X0), (Y0 + Y1) / 2)
 
-    return Element("image", bbox, A, C, R, tip, "image", 1.0, soft=0.05)
+    el = Element("image", bbox, A, C, R, tip, "image", 1.0, soft=0.05)
+    el.motion = bool(d.get("motion"))
+    return el
 
 
 def build_drawing(cv, d, amap, unit, dbox, seed, problems, idx):
@@ -1141,6 +1143,32 @@ def report(spec, fmt, frames, problems):
     return len(errs)
 
 
+def draw_moving(frame, el, tau, alpha=None):
+    """To'liq ochilgan rasmni sekin suzdirib va biroz kattalashtirib chizadi. tau: ochilgandan keyingi vaqt (s).
+    tau=0 da harakat nolga teng, shuning uchun sakrash bo'lmaydi.
+    alpha berilsa, qoplama kanali ham yangilanadi (o'chirishdan oldin rasmni joyida qotirish uchun)."""
+    x0, y0, x1, y1 = el.bbox
+    w, h = x1 - x0, y1 - y0
+    ease = min(1.0, tau / 0.8)
+    scale = 1.0 + ease * (0.035 + 0.025 * math.sin(tau * 1.4))
+    dy = -ease * 0.035 * h * math.sin(tau * 2.1)
+    nw, nh = max(2, int(round(w * scale))), max(2, int(round(h * scale)))
+    rgba = np.dstack([el.C / np.maximum(el.A, 1e-4)[..., None], el.A])
+    img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA").resize((nw, nh), Image.BILINEAR)
+    arr = np.asarray(img, np.float32) / 255.0
+    px = x0 + (w - nw) // 2
+    py = int(round(y0 + (h - nh) / 2 + dy))
+    H, W = frame.shape[:2]
+    X0, Y0, X1, Y1 = max(0, px), max(0, py), min(W, px + nw), min(H, py + nh)
+    if X1 <= X0 or Y1 <= Y0:
+        return
+    part = arr[Y0 - py:Y1 - py, X0 - px:X1 - px]
+    a = part[..., 3:4]
+    frame[Y0:Y1, X0:X1] = frame[Y0:Y1, X0:X1] * (1 - a) + part[..., :3] * a
+    if alpha is not None:
+        alpha[Y0:Y1, X0:X1] = alpha[Y0:Y1, X0:X1] + a[..., 0] * (1 - alpha[Y0:Y1, X0:X1])
+
+
 def compose_static(board, layers):
     """layers: list of Element fully drawn."""
     img = board.copy()
@@ -1262,9 +1290,18 @@ def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
     content_box = None
     last_bytes = None
 
+    movers = []  # ochilib bo'lgan harakatli rasmlar: (element, boshlangan global kadr)
+    frame_no = 0
+
     def add_done(el):
         nonlocal content_box
         x0, y0, x1, y1 = el.bbox
+        if getattr(el, "motion", False):
+            # doneA/doneC ga qo'shilmaydi: har kadrda alohida chiziladi
+            movers.append((el, frame_no))
+            cb = content_box
+            content_box = el.bbox if cb is None else (min(cb[0], x0), min(cb[1], y0), max(cb[2], x1), max(cb[3], y1))
+            return
         a = el.A
         doneC[y0:y1, x0:x1] = doneC[y0:y1, x0:x1] * (1 - a[..., None]) + el.C
         doneA[y0:y1, x0:x1] = doneA[y0:y1, x0:x1] + a * (1 - doneA[y0:y1, x0:x1])
@@ -1294,6 +1331,11 @@ def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
                 Image.fromarray((cv.rng.random((rh, rw)) * 255).astype(np.uint8)).resize((rw, rh)), np.float32) / 255)
             erased_upto = 0
             erase_frames = int(ERASE_T * FPS)
+        if E is not None and movers:
+            # o'chirishdan oldin harakatli rasmlar oxirgi ko'ringan holatida qotadi, latta ularni ham o'chiradi
+            for el, born in movers:
+                draw_moving(doneC, el, (frame_no - 1 - born) / FPS, alpha=doneA)
+        movers.clear()
         done_set = set()
         for fi in range(nF):
             t = fi / FPS
@@ -1341,8 +1383,10 @@ def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
                         active = el
                         changed = True
                         break
-                if changed or last_bytes is None:
+                if changed or movers or last_bytes is None:
                     frame = board * (1 - doneA[..., None]) + doneC
+                    for el, born in movers:
+                        draw_moving(frame, el, (frame_no - born) / FPS)
                     if active is not None:
                         p = (t - active.t0) / max(active.t1 - active.t0, 1e-6)
                         x0, y0, x1, y1 = active.bbox
@@ -1354,6 +1398,7 @@ def cmd_render(spec, fmt, out, sfx=True, name=None, sfx_volume=0.10):
             if frame is not None:
                 last_bytes = (np.clip(frame, 0, 1) * 255).astype(np.uint8).tobytes()
             proc.stdin.write(last_bytes)
+            frame_no += 1
             if fi == nF - 1:
                 img = np.frombuffer(last_bytes, np.uint8).reshape(H, W, 3)
                 Image.fromarray(img).save(os.path.join(kd, "sahna_%02d.png" % (si + 1)))

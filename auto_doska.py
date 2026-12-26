@@ -846,7 +846,7 @@ def fetch_pixabay_image(query: str, api_key: str, out_dir: Path, log=print, used
         return None
 
 
-def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
+def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print, nvidia_key: str = "", animate: bool = False):
     """Spec'dagi 'image' elementlariga haqiqiy rasm yo'lini (file) qo'yadi.
     Rasm topilmasa element olib tashlanadi; 'fallback' (asl shakl) bo'lsa o'rniga qo'yiladi."""
     used = set()  # bir videoda bir xil rasm ikki marta chiqmasin
@@ -859,7 +859,11 @@ def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
                 continue
             name = str(d.get("name", "")).strip()
             path = None
-            if api_key and name:
+            if name and nvidia_key:
+                from nvidia_images import fetch_nvidia_image
+                counter += 1
+                path = fetch_nvidia_image(name, nvidia_key, out_dir, log, index=counter, knock_out=_knock_out_background)
+            if path is None and api_key and name:
                 counter += 1
                 path = fetch_pixabay_image(name, api_key, out_dir, log, used=used, index=counter)
             if path is None:
@@ -868,6 +872,8 @@ def resolve_images(spec: dict, out_dir: Path, api_key: str, log=print):
                     keep.append(d["fallback"])
                 continue
             d["file"] = str(path)
+            if animate:
+                d["motion"] = True
             keep.append(d)
         sc["drawing"] = keep
 
@@ -1150,6 +1156,8 @@ def render_plan(
     add_outro: bool = True,
     images: bool = True,
     pixabay_key: str = "",
+    nvidia_key: str = "",
+    animate: bool = False,
     log=print,
 ):
     """Sahna rejasini (plan) videoga aylantiradi: rasmlar, render, audio aralashtirish, outro."""
@@ -1160,8 +1168,9 @@ def render_plan(
     spec = plan_to_spec(plan, total_dur, title)
     apply_images(spec, enabled=images)
     if images:
-        log("[2/5] Pixabay'dan rasmlar yuklanmoqda (3D/multfilm uslubi)...")
-        resolve_images(spec, work_dir / "images", pixabay_key, log)
+        log("[2/5] NVIDIA AI rasm chizmoqda..." if nvidia_key else
+            "[2/5] Pixabay'dan rasmlar yuklanmoqda (3D/multfilm uslubi)...")
+        resolve_images(spec, work_dir / "images", pixabay_key, log, nvidia_key=nvidia_key, animate=animate)
     else:
         log("[2/5] Rasmsiz rejim: rasmlar chizilmaydi.")
     json_path = work_dir / "sahnalar.json"
@@ -1269,6 +1278,8 @@ def _process_audio_core(
     scene_plan: list | None = None,
     pixabay_key: str | None = None,
     images: bool = True,
+    nvidia_key: str = "",
+    animate: bool = False,
 ):
     """Audio fayldan to'liq doska videosini yaratadi va natija yo'lini qaytaradi.
 
@@ -1280,7 +1291,7 @@ def _process_audio_core(
     if language not in SUPPORTED_LANGS:
         raise ValueError(f"Qo'llab-quvvatlanmaydigan til: {language}")
     pixabay_key = pixabay_key or os.environ.get("PIXABAY_API_KEY", "")
-    if images and not pixabay_key:
+    if images and not (pixabay_key or nvidia_key):
         raise RuntimeError(
             "Rasmli video uchun PIXABAY_API_KEY kerak (Streamlit Secrets'ga qo'shing). "
             "Yoki 'Rasmsiz video' tugmasini bosing."
@@ -1307,7 +1318,7 @@ def _process_audio_core(
     return render_plan(
         plan, audio_path, work_dir, out_mp4, total_dur=total_dur, title=slug.replace("_", " ").title(),
         slug=slug, sfx_volume=sfx_volume, crf=crf, add_outro=add_outro, images=images,
-        pixabay_key=pixabay_key, log=log,
+        pixabay_key=pixabay_key, nvidia_key=nvidia_key, animate=animate, log=log,
     )
 
 
