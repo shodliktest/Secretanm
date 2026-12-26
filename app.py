@@ -116,12 +116,26 @@ except Exception:
     pixabay_key = ""
 pixabay_key = pixabay_key or os.environ.get("PIXABAY_API_KEY", "")
 
+nvidia_secret = ""
+try:
+    nvidia_secret = str(st.secrets.get("NVIDIA_API_KEY", "") or "")
+except Exception:
+    nvidia_secret = ""
+nvidia_secret = nvidia_secret or os.environ.get("NVIDIA_API_KEY", "")
+
 with st.sidebar:
     st.header("Sozlamalar")
     if pixabay_key:
         st.success("Pixabay kaliti topildi: 'Rasmli video' tugmasi ishlaydi.")
     else:
-        st.info("Pixabay kaliti yo'q: faqat 'Rasmsiz video' ishlaydi (Secrets'ga PIXABAY_API_KEY qo'shing).")
+        st.info("Pixabay kaliti yo'q (Secrets'ga PIXABAY_API_KEY qo'shing).")
+    nvidia_key = ""
+    if nvidia_secret:
+        src = st.radio("Rasm manbasi", ["NVIDIA AI (sinov)", "Pixabay"], key="img_src")
+        nvidia_key = nvidia_secret if src.startswith("NVIDIA") else ""
+    else:
+        st.caption("AI rasm uchun Secrets'ga NVIDIA_API_KEY qo'shing.")
+    animate = st.checkbox("Rasm harakatlansin", value=True, key="img_anim")
     if secret_keys:
         st.success(f"Secrets / Env dan {len(secret_keys)} ta Groq API kaliti topildi.")
     groq_input = st.text_area(
@@ -146,7 +160,7 @@ if mode.startswith("📺"):
 if mode.startswith("🛠️"):
     import studio
     studio.render(all_keys=all_keys, pixabay_key=pixabay_key, sfx_percent=sfx_percent, crf=crf,
-                  add_outro=add_outro)
+                  add_outro=add_outro, nvidia_key=nvidia_key, animate=animate)
     st.stop()
 
 def render_plan_out(spec, render_plan, scene_plan):
@@ -364,14 +378,14 @@ if uploaded is not None and scene_plan is None:
 
 col_img, col_plain = st.columns(2)
 with col_img:
-    btn_img = st.button("🖼️ Rasmli video (3D, Pixabay)", type="primary",
+    btn_img = st.button("🖼️ Rasmli video (3D)", type="primary",
                         use_container_width=True, disabled=not ready)
 with col_plain:
     btn_plain = st.button("✏️ Rasmsiz video", use_container_width=True, disabled=not ready)
 
 if ready and (btn_img or btn_plain):
     use_images = bool(btn_img)
-    if use_images and not pixabay_key:
+    if use_images and not (pixabay_key or nvidia_key):
         st.error("Rasmli video uchun Pixabay kaliti kerak: Streamlit Secrets'ga PIXABAY_API_KEY qo'shing. "
                  "Hozircha 'Rasmsiz video' tugmasidan foydalaning.")
         st.stop()
@@ -415,6 +429,8 @@ if ready and (btn_img or btn_plain):
                     scene_plan=render_plan,
                     groq_api_keys=all_keys,
                     pixabay_key=pixabay_key,
+                    nvidia_key=nvidia_key,
+                    animate=animate,
                     images=use_images,
                 )
         except (RuntimeError, ValueError, subprocess.CalledProcessError) as exc:

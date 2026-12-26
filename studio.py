@@ -119,7 +119,7 @@ def _show_video(path: Path, label: str, name: str):
     st.download_button(label, data=data, file_name=name, mime="video/mp4", use_container_width=True)
 
 
-def _render_preview(state: dict, idx: int, images: bool, pixabay_key: str, sfx: float, crf: int):
+def _render_preview(state: dict, idx: int, images: bool, pixabay_key: str, sfx: float, crf: int, nvidia_key: str = "", animate: bool = False):
     """Bitta sahnani o'z audio bo'lagi bilan (outrosiz) render qiladi."""
     sc = state["plan"][idx]
     work = _work_dir(state)
@@ -137,7 +137,7 @@ def _render_preview(state: dict, idx: int, images: bool, pixabay_key: str, sfx: 
         with st.spinner(f"Sahna {idx + 1} render qilinmoqda..."):
             out, _, _ = process_audio(
                 audio_path=clip, work_dir=run_dir, out_mp4=out_mp4,
-                scene_plan=one, images=images, pixabay_key=pixabay_key,
+                scene_plan=one, images=images, pixabay_key=pixabay_key, nvidia_key=nvidia_key, animate=animate,
                 sfx_volume=sfx, crf=crf, add_outro=False,
             )
     except (RuntimeError, ValueError) as exc:
@@ -146,7 +146,8 @@ def _render_preview(state: dict, idx: int, images: bool, pixabay_key: str, sfx: 
     _show_video(out, "⬇️ Sahna videosini yuklab olish", out.name)
 
 
-def _render_all(state: dict, images: bool, pixabay_key: str, sfx: float, crf: int, add_outro: bool):
+def _render_all(state: dict, images: bool, pixabay_key: str, sfx: float, crf: int, add_outro: bool,
+                nvidia_key: str = "", animate: bool = False):
     plan = _clean_plan(state["plan"], state["total"])
     if not plan:
         st.error("Render uchun yaroqli sahna yo'q.")
@@ -166,6 +167,7 @@ def _render_all(state: dict, images: bool, pixabay_key: str, sfx: float, crf: in
             out, json_path, spec = process_audio(
                 audio_path=Path(state["audio"]), work_dir=run_dir, out_mp4=out_mp4,
                 scene_plan=plan, images=images, pixabay_key=pixabay_key, sfx_volume=sfx, crf=crf,
+                nvidia_key=nvidia_key, animate=animate,
                 add_outro=add_outro, progress_cb=on_progress,
             )
     except (RuntimeError, ValueError) as exc:
@@ -175,7 +177,8 @@ def _render_all(state: dict, images: bool, pixabay_key: str, sfx: float, crf: in
     _show_video(out, "⬇️ Tayyor videoni yuklab olish (.mp4)", out.name)
 
 
-def render(all_keys: list, pixabay_key: str, sfx_percent: int, crf: int, add_outro: bool):
+def render(all_keys: list, pixabay_key: str, sfx_percent: int, crf: int, add_outro: bool,
+           nvidia_key: str = "", animate: bool = False):
     """Studio sahifasi. app.py chaqiradi."""
     state = _state()
     sfx = sfx_percent / 100.0
@@ -267,7 +270,8 @@ def render(all_keys: list, pixabay_key: str, sfx_percent: int, crf: int, add_out
                 _bump(state)
                 st.rerun()
             if ops[2].button("👁 Sahnani ko'rish", key=f"pv_{ver}_{i}", use_container_width=True):
-                _render_preview(state, i, images=bool(pixabay_key), pixabay_key=pixabay_key, sfx=sfx, crf=crf)
+                _render_preview(state, i, images=bool(pixabay_key or nvidia_key), pixabay_key=pixabay_key, sfx=sfx, crf=crf,
+                                nvidia_key=nvidia_key, animate=animate)
 
     if st.button("+ yangi sahna qo'shish", key=f"na_{ver}"):
         last_end = plan[-1]["end"] if plan else 0.0
@@ -284,11 +288,13 @@ def render(all_keys: list, pixabay_key: str, sfx_percent: int, crf: int, add_out
             {"error": st.error, "warning": st.warning, "info": st.info}[level](msg)
 
     st.subheader("4) Render")
-    images = st.checkbox("Rasmli video (Pixabay)", value=bool(pixabay_key),
-                         disabled=not pixabay_key, help="Pixabay kaliti kerak." if not pixabay_key else None)
+    has_img = bool(pixabay_key or nvidia_key)
+    images = st.checkbox("Rasmli video", value=has_img, disabled=not has_img,
+                         help=None if has_img else "Pixabay yoki NVIDIA kaliti kerak.")
     r1, r2 = st.columns(2)
     if r1.button("🎬 Hammasini render qilish", type="primary", use_container_width=True):
-        _render_all(state, images=images, pixabay_key=pixabay_key, sfx=sfx, crf=crf, add_outro=add_outro)
+        _render_all(state, images=images, pixabay_key=pixabay_key, sfx=sfx, crf=crf, add_outro=add_outro,
+                    nvidia_key=nvidia_key, animate=animate)
     r2.download_button(
         "📝 Tahrirlangan rejani JSON sifatida yuklash",
         data=json.dumps({"scenes": _clean_plan(plan, state["total"])}, ensure_ascii=False, indent=2).encode("utf-8"),
